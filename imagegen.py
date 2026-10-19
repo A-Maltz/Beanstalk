@@ -47,9 +47,17 @@ def _call_model(prompt: str, reference_image: Image.Image) -> tuple[str, bytes]:
     )
 
 
-def cartoonify(photo_bytes: bytes, style: str) -> tuple[str, bytes]:
+def cartoonify(
+    photo_bytes: bytes,
+    style: str,
+    *,
+    outfit: str,
+    expression: str,
+    accessory: str,
+) -> tuple[str, bytes]:
     image = Image.open(BytesIO(photo_bytes))
 
+    accessory_text = f", with {accessory}" if accessory else ""
     prompt = (
         f"Redraw the person in this photo as a {style} cartoon character. "
         "Keep their exact facial identity: face shape, eye shape and color, "
@@ -57,25 +65,39 @@ def cartoonify(photo_bytes: bytes, style: str) -> tuple[str, bytes]:
         "distinguishing features such as glasses or facial hair must all "
         "stay clearly recognizable as this same person. Change only the "
         "art style, never the identity. Show them from the chest up, "
-        "facing forward, on a plain light-gray background, wearing simple "
-        "rustic medieval clothing like a folk-tale farm boy. No text, no "
-        "watermark."
+        f"facing forward, with {expression}, on a plain light-gray "
+        f"background, wearing {outfit}{accessory_text}, as a hero from a "
+        "folk tale. No text, no watermark."
     )
 
     return _call_model(prompt, image)
 
 
-def place_in_scene(cartoon_bytes: bytes, scene_caption: str, style: str) -> tuple[str, bytes]:
+def place_in_scene(
+    cartoon_bytes: bytes,
+    scene_caption: str,
+    style: str,
+    *,
+    expression: str,
+    time_of_day: str,
+    season: str,
+    mood: str,
+    framing: str,
+    extra: str = "",
+) -> tuple[str, bytes]:
     cartoon_image = Image.open(BytesIO(cartoon_bytes))
 
+    extra_text = f" Additional details requested by the user: {extra.rstrip('.')}." if extra else ""
     prompt = (
         "This reference image shows a cartoon character. Using that exact "
         "character - same face, same hairstyle, same clothing, same "
         f"{style} art style - draw a full illustration from the story Jack "
         f"and the Beanstalk showing: {scene_caption} The character's "
-        "identity and outfit must match the reference image exactly. The "
-        "scene must clearly and unmistakably depict the action described. "
-        "Full illustrated background, no text, no watermark."
+        "identity and outfit must match the reference image exactly, and "
+        f"they have {expression}. Set the scene {time_of_day}, {season}. "
+        f"Use {mood}, composed as {framing}. The scene must clearly and "
+        "unmistakably depict the action described."
+        f"{extra_text} Full illustrated background, no text, no watermark."
     )
 
     return _call_model(prompt, cartoon_image)

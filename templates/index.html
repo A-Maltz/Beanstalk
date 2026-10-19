@@ -2,55 +2,171 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Jack and the Beanstalk - Cartoonify</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Beanstalk Me</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-    <main>
-        <h1>Put yourself in Jack and the Beanstalk</h1>
-        <p>Upload a photo. It'll be cartoonified, then dropped into two scenes from the story.</p>
+    <header class="hero">
+        <div class="hero-inner">
+            <span class="hero-badge">🌱 A fairy-tale photo booth</span>
+            <h1>Put yourself in <em>Jack and the Beanstalk</em></h1>
+            <p>Share a photo, pick your look, and we'll draw you into two scenes from the story.</p>
+        </div>
+    </header>
 
+    <main>
         {% if error %}
-        <p class="error">Something went wrong: {{ error }}</p>
+        <div class="alert" role="alert">
+            <strong>Oops, the magic beans fizzled.</strong>
+            <span>{{ error }}</span>
+        </div>
         {% endif %}
 
         <form action="/generate" method="post" enctype="multipart/form-data">
-            <label for="photo">Your photo</label>
-            <input type="file" id="photo" name="photo" accept="image/*" capture="user" required>
 
-            <div class="camera">
-                <button type="button" id="camera-start" class="secondary">Use camera instead</button>
-                <video id="camera-video" autoplay playsinline muted hidden></video>
-                <button type="button" id="camera-snap" hidden>Take photo</button>
-                <img id="camera-preview" alt="Captured photo" hidden>
-                <p id="camera-error" class="error" hidden></p>
-            </div>
+            <!-- Step 1: photo -->
+            <section class="card">
+                <h2><span class="step">1</span> Your photo</h2>
+                <p class="hint">A clear, front-facing photo of your face works best.</p>
 
-            <label for="style">Cartoon style</label>
-            <select id="style" name="style">
-                {% for s in styles %}
-                <option value="{{ s }}">{{ s }}</option>
+                <label class="dropzone" id="dropzone" for="photo">
+                    <input type="file" id="photo" name="photo" accept="image/*" capture="user" required>
+                    <img id="photo-preview" alt="Your chosen photo" hidden>
+                    <span class="dropzone-empty" id="dropzone-empty">
+                        <span class="dropzone-icon">📷</span>
+                        <strong>Tap to choose a photo</strong>
+                        <span>or drag one here</span>
+                    </span>
+                </label>
+
+                <div class="camera">
+                    <video id="camera-video" autoplay playsinline muted hidden></video>
+                    <div class="camera-buttons">
+                        <button type="button" id="camera-start" class="btn btn-ghost">🎥 Use my camera</button>
+                        <button type="button" id="camera-snap" class="btn btn-primary" hidden>📸 Take photo</button>
+                    </div>
+                    <p id="camera-error" class="field-error" hidden></p>
+                </div>
+            </section>
+
+            <!-- Step 2: art style -->
+            <section class="card">
+                <h2><span class="step">2</span> Art style</h2>
+                <div class="tiles">
+                    {% for s, icon in styles.items() %}
+                    <label class="tile">
+                        <input type="radio" name="style" value="{{ s }}" {% if loop.first %}checked{% endif %}>
+                        <span class="tile-body">
+                            <span class="tile-icon">{{ icon }}</span>
+                            <span class="tile-label">{{ s }}</span>
+                        </span>
+                    </label>
+                    {% endfor %}
+                </div>
+            </section>
+
+            <!-- Step 3: the character -->
+            <section class="card">
+                <h2><span class="step">3</span> Your character</h2>
+                {% for group in character_options %}
+                <fieldset class="option-group">
+                    <legend>{{ group.label }}</legend>
+                    <div class="pills">
+                        {% for label in group.choices %}
+                        <label class="pill">
+                            <input type="radio" name="{{ group.name }}" value="{{ label }}" {% if loop.first %}checked{% endif %}>
+                            <span>{{ label }}</span>
+                        </label>
+                        {% endfor %}
+                    </div>
+                </fieldset>
                 {% endfor %}
-            </select>
+            </section>
 
-            <button type="submit" id="generate-btn">Generate</button>
+            <!-- Step 4: the scene -->
+            <section class="card">
+                <h2><span class="step">4</span> The scene</h2>
+                {% for group in scene_options %}
+                <fieldset class="option-group">
+                    <legend>{{ group.label }}</legend>
+                    <div class="pills">
+                        {% for label in group.choices %}
+                        <label class="pill">
+                            <input type="radio" name="{{ group.name }}" value="{{ label }}" {% if loop.first %}checked{% endif %}>
+                            <span>{{ label }}</span>
+                        </label>
+                        {% endfor %}
+                    </div>
+                </fieldset>
+                {% endfor %}
+
+                <div class="option-group">
+                    <label class="legend" for="extra">Anything else? <span class="optional">(optional)</span></label>
+                    <textarea id="extra" name="extra" rows="2" maxlength="{{ extra_max }}"
+                              placeholder="e.g. a friendly cow named Milky-White, a cottage with a red door"></textarea>
+                    <span class="counter"><span id="extra-count">0</span>/{{ extra_max }}</span>
+                </div>
+            </section>
+
+            <button type="submit" id="generate-btn" class="btn btn-primary btn-big">✨ Create my story</button>
         </form>
     </main>
 
     <div id="loading" class="loading" hidden>
-        <div class="spinner"></div>
+        <div class="sprout" aria-hidden="true">🌱</div>
         <p id="loading-message">Turning you into a cartoon...</p>
         <p class="loading-hint">This usually takes 20-30 seconds.</p>
+        <div class="progress"><div class="progress-bar"></div></div>
     </div>
 
     <script>
+        const fileInput = document.getElementById("photo");
+        const dropzone = document.getElementById("dropzone");
+        const dropzoneEmpty = document.getElementById("dropzone-empty");
+        const preview = document.getElementById("photo-preview");
+
+        function showPreview(file) {
+            if (!file) return;
+            preview.src = URL.createObjectURL(file);
+            preview.hidden = false;
+            dropzoneEmpty.hidden = true;
+            dropzone.classList.add("has-photo");
+        }
+
+        function setFile(file) {
+            const transfer = new DataTransfer();
+            transfer.items.add(file);
+            fileInput.files = transfer.files;
+            showPreview(file);
+        }
+
+        fileInput.addEventListener("change", () => showPreview(fileInput.files[0]));
+
+        // Drag and drop onto the photo box.
+        ["dragenter", "dragover"].forEach((type) =>
+            dropzone.addEventListener(type, (e) => {
+                e.preventDefault();
+                dropzone.classList.add("dragging");
+            })
+        );
+        ["dragleave", "drop"].forEach((type) =>
+            dropzone.addEventListener(type, () => dropzone.classList.remove("dragging"))
+        );
+        dropzone.addEventListener("drop", (e) => {
+            e.preventDefault();
+            const file = e.dataTransfer.files[0];
+            if (file && file.type.startsWith("image/")) setFile(file);
+        });
+
         // Webcam capture: snap a frame and put it into the file input, so the
         // form submits it exactly like an uploaded photo.
-        const fileInput = document.getElementById("photo");
         const startBtn = document.getElementById("camera-start");
         const snapBtn = document.getElementById("camera-snap");
         const video = document.getElementById("camera-video");
-        const preview = document.getElementById("camera-preview");
         const cameraError = document.getElementById("camera-error");
         let stream = null;
 
@@ -68,7 +184,6 @@
             video.srcObject = stream;
             video.hidden = false;
             snapBtn.hidden = false;
-            preview.hidden = true;
             startBtn.hidden = true;
         });
 
@@ -79,21 +194,20 @@
             canvas.getContext("2d").drawImage(video, 0, 0);
 
             canvas.toBlob((blob) => {
-                const file = new File([blob], "selfie.jpg", { type: "image/jpeg" });
-                const transfer = new DataTransfer();
-                transfer.items.add(file);
-                fileInput.files = transfer.files;
-
-                preview.src = URL.createObjectURL(blob);
-                preview.hidden = false;
+                setFile(new File([blob], "selfie.jpg", { type: "image/jpeg" }));
             }, "image/jpeg", 0.92);
 
             stream.getTracks().forEach((track) => track.stop());
             video.hidden = true;
             snapBtn.hidden = true;
-            startBtn.textContent = "Retake photo";
+            startBtn.textContent = "🔄 Retake photo";
             startBtn.hidden = false;
         });
+
+        // Character counter for the free-text box.
+        const extra = document.getElementById("extra");
+        const extraCount = document.getElementById("extra-count");
+        extra.addEventListener("input", () => { extraCount.textContent = extra.value.length; });
 
         // Loading screen while the server generates the three images. The
         // messages are just timed guesses at which step it's on.
@@ -124,13 +238,6 @@
             loading.hidden = true;
             generateBtn.disabled = false;
             loadingMessage.textContent = steps[0][1];
-        });
-
-        // Picking a file manually replaces any camera snapshot.
-        fileInput.addEventListener("change", () => {
-            if (fileInput.files[0] && fileInput.files[0].name !== "selfie.jpg") {
-                preview.hidden = true;
-            }
         });
     </script>
 </body>

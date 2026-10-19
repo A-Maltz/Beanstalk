@@ -2,30 +2,63 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Jack and the Beanstalk - Result</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Your Beanstalk Story</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-    <main>
-        <h1>Your story</h1>
-
-        <section>
-            <h2>Cartoon portrait</h2>
-            <img src="{{ cartoon_image }}" alt="Cartoon portrait" class="generated">
-        </section>
-
-        {% for scene in scenes %}
-        <section>
-            {% if scene.error %}
-            <p class="error">Could not generate this scene: {{ scene.error }}</p>
-            {% else %}
-            <img src="{{ scene.image }}" alt="{{ scene.caption }}" class="generated">
+    <header class="hero hero-small">
+        <div class="hero-inner">
+            <span class="hero-badge">📖 Once upon a time...</span>
+            <h1>Your story is ready!</h1>
+            <div class="chips">
+                {% for chip in summary %}
+                <span class="chip">{{ chip }}</span>
+                {% endfor %}
+            </div>
+            {% if extra %}
+            <p class="extra-note">“{{ extra }}”</p>
             {% endif %}
-            <p class="caption">{{ scene.caption }}</p>
-        </section>
-        {% endfor %}
+        </div>
+    </header>
 
-        <a href="/">Try another photo</a>
+    <main class="wide">
+        <section class="card portrait-card">
+            <img src="{{ cartoon_image }}" alt="Your cartoon portrait" class="generated">
+            <div>
+                <h2>Meet the hero</h2>
+                <p class="hint">Here's your cartoon self, ready for adventure.</p>
+                <a class="btn btn-ghost" href="{{ cartoon_image }}" download="beanstalk-portrait">⬇ Download</a>
+            </div>
+        </section>
+
+        <div class="scene-grid">
+            {% for scene in scenes %}
+            <section class="card scene-card">
+                <span class="scene-number">Scene {{ loop.index }}</span>
+                {% if scene.error %}
+                <div class="scene-error">
+                    <span class="dropzone-icon">🥀</span>
+                    <p>This scene didn't grow this time.</p>
+                    <small>{{ scene.error }}</small>
+                </div>
+                {% else %}
+                <img src="{{ scene.image }}" alt="{{ scene.caption }}" class="generated">
+                {% endif %}
+                <p class="caption">{{ scene.caption }}</p>
+                {% if not scene.error %}
+                <a class="btn btn-ghost btn-small" href="{{ scene.image }}" download="beanstalk-scene-{{ loop.index }}">⬇ Download</a>
+                {% endif %}
+            </section>
+            {% endfor %}
+        </div>
+
+        <div class="again">
+            <a class="btn btn-primary btn-big" href="/">🌱 Make another story</a>
+        </div>
     </main>
 </body>
 </html>
