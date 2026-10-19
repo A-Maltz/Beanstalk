@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Jack and the Beanstalk - Cartoonify</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <main>
+        <h1>Put yourself in Jack and the Beanstalk</h1>
+        <p>Upload a photo. It'll be cartoonified, then dropped into two scenes from the story.</p>
+
+        {% if error %}
+        <p class="error">Something went wrong: {{ error }}</p>
+        {% endif %}
+
+        <form action="/generate" method="post" enctype="multipart/form-data">
+            <label for="photo">Your photo</label>
+            <input type="file" id="photo" name="photo" accept="image/*" capture="user" required>
+
+            <div class="camera">
+                <button type="button" id="camera-start" class="secondary">Use camera instead</button>
+                <video id="camera-video" autoplay playsinline muted hidden></video>
+                <button type="button" id="camera-snap" hidden>Take photo</button>
+                <img id="camera-preview" alt="Captured photo" hidden>
+                <p id="camera-error" class="error" hidden></p>
+            </div>
+
+            <label for="style">Cartoon style</label>
+            <select id="style" name="style">
+                {% for s in styles %}
+                <option value="{{ s }}">{{ s }}</option>
+                {% endfor %}
+            </select>
+
+            <button type="submit" id="generate-btn">Generate</button>
+        </form>
+    </main>
+
+    <div id="loading" class="loading" hidden>
+        <div class="spinner"></div>
+        <p id="loading-message">Turning you into a cartoon...</p>
+        <p class="loading-hint">This usually takes 20-30 seconds.</p>
+    </div>
+
+    <script>
+        // Webcam capture: snap a frame and put it into the file input, so the
+        // form submits it exactly like an uploaded photo.
+        const fileInput = document.getElementById("photo");
+        const startBtn = document.getElementById("camera-start");
+        const snapBtn = document.getElementById("camera-snap");
+        const video = document.getElementById("camera-video");
+        const preview = document.getElementById("camera-preview");
+        const cameraError = document.getElementById("camera-error");
+        let stream = null;
+
+        startBtn.addEventListener("click", async () => {
+            cameraError.hidden = true;
+            try {
+                stream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: "user" },
+                });
+            } catch (err) {
+                cameraError.textContent = "Couldn't open the camera: " + err.message;
+                cameraError.hidden = false;
+                return;
+            }
+            video.srcObject = stream;
+            video.hidden = false;
+            snapBtn.hidden = false;
+            preview.hidden = true;
+            startBtn.hidden = true;
+        });
+
+        snapBtn.addEventListener("click", () => {
+            const canvas = document.createElement("canvas");
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            canvas.getContext("2d").drawImage(video, 0, 0);
+
+            canvas.toBlob((blob) => {
+                const file = new File([blob], "selfie.jpg", { type: "image/jpeg" });
+                const transfer = new DataTransfer();
+                transfer.items.add(file);
+                fileInput.files = transfer.files;
+
+                preview.src = URL.createObjectURL(blob);
+                preview.hidden = false;
+            }, "image/jpeg", 0.92);
+
+            stream.getTracks().forEach((track) => track.stop());
+            video.hidden = true;
+            snapBtn.hidden = true;
+            startBtn.textContent = "Retake photo";
+            startBtn.hidden = false;
+        });
+
+        // Loading screen while the server generates the three images. The
+        // messages are just timed guesses at which step it's on.
+        const form = document.querySelector("form");
+        const loading = document.getElementById("loading");
+        const loadingMessage = document.getElementById("loading-message");
+        const generateBtn = document.getElementById("generate-btn");
+        const steps = [
+            [0, "Turning you into a cartoon..."],
+            [9000, "Planting the magic beans..."],
+            [17000, "Climbing the beanstalk..."],
+            [28000, "Almost there..."],
+        ];
+        let stepTimers = [];
+
+        form.addEventListener("submit", () => {
+            generateBtn.disabled = true;
+            loading.hidden = false;
+            stepTimers = steps.map(([delay, text]) =>
+                setTimeout(() => { loadingMessage.textContent = text; }, delay)
+            );
+        });
+
+        // If the user comes back with the browser's Back button, the page can
+        // be restored from cache with the loading screen still showing.
+        window.addEventListener("pageshow", () => {
+            stepTimers.forEach(clearTimeout);
+            loading.hidden = true;
+            generateBtn.disabled = false;
+            loadingMessage.textContent = steps[0][1];
+        });
+
+        // Picking a file manually replaces any camera snapshot.
+        fileInput.addEventListener("change", () => {
+            if (fileInput.files[0] && fileInput.files[0].name !== "selfie.jpg") {
+                preview.hidden = true;
+            }
+        });
+    </script>
+</body>
+</html>

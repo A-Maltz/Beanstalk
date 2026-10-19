@@ -1,0 +1,129 @@
+body {
+    font-family: system-ui, sans-serif;
+    background: #faf6ee;
+    color: #2b2016;
+    margin: 0;
+}
+
+main {
+    max-width: 640px;
+    margin: 0 auto;
+    padding: 2rem 1rem;
+}
+
+h1 {
+    font-size: 1.6rem;
+}
+
+form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    margin-top: 1.5rem;
+}
+
+label {
+    font-weight: 600;
+}
+
+button {
+    padding: 0.6rem 1rem;
+    font-size: 1rem;
+    background: #2f7a3f;
+    color: white;
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+button.secondary {
+    background: white;
+    color: #2f7a3f;
+    border: 1px solid #2f7a3f;
+}
+
+.camera {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.camera video,
+.camera img {
+    max-width: 100%;
+    border-radius: 8px;
+    border: 1px solid #ddd;
+}
+
+/* Mirror the live preview so it feels like a mirror; the snapshot isn't. */
+.camera video {
+    transform: scaleX(-1);
+}
+
+button:disabled {
+    opacity: 0.6;
+    cursor: wait;
+}
+
+.loading {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    background: rgba(250, 246, 238, 0.95);
+    text-align: center;
+    padding: 1rem;
+}
+
+.loading[hidden] {
+    display: none;
+}
+
+.loading p {
+    margin: 0;
+    font-size: 1.2rem;
+    font-weight: 600;
+}
+
+.loading .loading-hint {
+    font-size: 0.95rem;
+    font-weight: 400;
+    color: #6b5a48;
+}
+
+.spinner {
+    width: 56px;
+    height: 56px;
+    border: 6px solid #d8e8d9;
+    border-top-color: #2f7a3f;
+    border-radius: 50%;
+    animation: spin 0.9s linear infinite;
+    margin-bottom: 0.75rem;
+}
+
+@keyframes spin {
+    to { transform: rotate(360deg); }
+}
+
+section {
+    margin-top: 2rem;
+}
+
+.generated {
+    max-width: 100%;
+    border-radius: 8px;
+    border: 1px solid #ddd;
+}
+
+.caption {
+    font-style: italic;
+    margin-top: 0.4rem;
+}
+
+.error {
+    color: #a33;
+    font-weight: 600;
+}

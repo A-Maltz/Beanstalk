@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Jack and the Beanstalk - Result</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <main>
+        <h1>Your story</h1>
+
+        <section>
+            <h2>Cartoon portrait</h2>
+            <img src="{{ cartoon_image }}" alt="Cartoon portrait" class="generated">
+        </section>
+
+        {% for scene in scenes %}
+        <section>
+            {% if scene.error %}
+            <p class="error">Could not generate this scene: {{ scene.error }}</p>
+            {% else %}
+            <img src="{{ scene.image }}" alt="{{ scene.caption }}" class="generated">
+            {% endif %}
+            <p class="caption">{{ scene.caption }}</p>
+        </section>
+        {% endfor %}
+
+        <a href="/">Try another photo</a>
+    </main>
+</body>
+</html>
