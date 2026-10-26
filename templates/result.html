@@ -34,9 +34,11 @@
                     {% if cover.image %}
                     <section class="sheet is-active" data-label="Cover" data-page="0">
                         <img class="sheet-art" src="{{ cover.image }}" alt="Cover: {{ about.name }} as Jack at the foot of the beanstalk">
-                        <div class="cover-overlay">
-                            <h2 class="cover-overlay-title">{{ cover.page.text }}</h2>
-                            <p class="cover-overlay-star">starring {{ about.name }}</p>
+                        <div class="cover-overlay text-{{ cover.layout.zone }}{% if cover.layout.panel %} has-panel{% endif %}">
+                            <div class="text-panel">
+                                <h2 class="cover-overlay-title">{{ cover.page.text }}</h2>
+                                <p class="cover-overlay-star">starring {{ about.name }}</p>
+                            </div>
                         </div>
                     </section>
                     {% else %}
@@ -58,7 +60,7 @@
                     <section class="sheet" data-label="Page {{ page.number }}" data-page="{{ page.number }}">
                         {% if entry.image %}
                         <img class="sheet-art" src="{{ entry.image }}" alt="Page {{ page.number }}: {{ page.text }}">
-                        <p class="book-text book-text-{{ page.text_zone }}{% if page.dark %} book-text-dark{% endif %}">{{ page.text }}</p>
+                        <p class="book-text text-{{ entry.layout.zone }}{% if page.dark %} book-text-dark{% endif %}{% if entry.layout.panel %} has-panel{% endif %}"><span class="text-panel">{{ page.text }}</span></p>
                         {% else %}
                         <div class="sheet-error">
                             <span class="dropzone-icon">🥀</span>

@@ -28,9 +28,16 @@ What still needs work in this build (3 of 20 pages: storyboard, prompts, PDF).
   text description in `story.py` (CAST), not by a reference image. If the
   mother looks different on pages 1 and 3, generate a reference for her once
   and pass it alongside Jack's.
-- **Text zones aren't guaranteed.** The prompt asks for a quiet lower third /
-  clear sky, but the model sometimes puts detail there. The PDF's outlined text
-  keeps it readable, but nothing checks the zone is actually empty.
+- **Text placement depends on a face finder.** After each image is drawn, a
+  text model (gemini-3.8-flash) returns face boxes and the text moves to the
+  band that's clear, or onto a panel if neither is. Tested on one real page
+  only (it found both faces). If it misses a face, text can still land on
+  it; if it fails, the page falls back to its planned band. It adds ~7 s per
+  page, in parallel.
+- **Pages are forced to exactly 4:3.** White/gray padding bars are trimmed and
+  a heavily padded page is redrawn once; a page still far off 4:3 is shown
+  whole over a blurred copy of itself. Sending the tall 3:4 reference first
+  is probably what makes the model pad; worth testing a 4:3 reference.
 - **"Jack" with a girl's photo.** The story text uses "his", and the prompts
   call the character Jack. Decide whether the name and pronouns should follow
   the uploader.
@@ -59,6 +66,9 @@ What still needs work in this build (3 of 20 pages: storyboard, prompts, PDF).
   3 times (waiting 4 s, then 8 s), and calls start 1 s apart. That hasn't been
   tested against a real rate limit; on the free tier a busy minute may still
   outlast the retries. Safety blocks still need a manual "Redraw page".
+- **Model churn.** gemini-2.5-flash already refuses new API keys; the image
+  model (gemini-2.5-flash-image) still works but may follow. Model names are
+  constants at the top of `imagegen.py`.
 - Edits are capped at 200 characters and there's no undo: an edit that makes
   the page worse can only be fixed by redrawing the page.
 

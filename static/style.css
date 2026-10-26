@@ -650,18 +650,35 @@ img {
     text-wrap: balance;
     font-family: "Fredoka", system-ui, sans-serif;
     font-weight: 600;
-    font-size: 4.2cqw;
+    font-size: 4.29cqw; /* 34pt on the PDF's 792pt-wide page */
     line-height: 1.2;
     color: var(--ink);
     text-shadow: 0 0 3px #fffaee, 0 0 3px #fffaee, 0 0 6px #fffaee;
 }
 
-.book-text-top {
-    top: 7%;
+/* Text bands, placed by the server clear of faces. 7.27% is the PDF's
+   0.6in margin on its 8.25in-tall page. */
+.text-top {
+    top: 7.27%;
 }
 
-.book-text-bottom {
-    bottom: 7%;
+.text-bottom {
+    bottom: 7.27%;
+}
+
+/* When neither band was clear of faces, the text sits on a panel. */
+.has-panel .text-panel {
+    display: inline-block;
+    /* The panel grows outward around the text, as in the PDF, so the text
+       itself stays exactly where the face check placed it. */
+    padding: 1.8cqw 2.6cqw;
+    margin: -1.8cqw -2.6cqw;
+    border-radius: 2.2cqw;
+    background: rgba(255, 250, 238, 0.82);
+}
+
+.book-text-dark.has-panel .text-panel {
+    background: rgba(43, 42, 36, 0.72);
 }
 
 .book-text-dark {
@@ -694,9 +711,8 @@ img {
 /* Title over the generated cover art, in the sky the prompt keeps clear. */
 .cover-overlay {
     position: absolute;
-    top: 6%;
-    left: 8%;
-    right: 8%;
+    left: 10%;
+    right: 10%;
     text-align: center;
     font-family: "Fredoka", system-ui, sans-serif;
     /* A crisp outline drawn behind the letters, like the PDF's, so the
@@ -707,17 +723,18 @@ img {
 
 .cover-overlay-title {
     margin: 0;
-    font-size: 7.5cqw;
+    font-size: 8.08cqw; /* 64pt on 792pt, as in the PDF */
     font-weight: 600;
-    line-height: 1.05;
+    line-height: 1.2;
     text-wrap: balance;
     color: var(--ink);
 }
 
 .cover-overlay-star {
     -webkit-text-stroke-width: 0.8cqw;
-    margin: 0.8cqw 0 0;
-    font-size: 3.8cqw;
+    margin: 0;
+    font-size: 4.29cqw;
+    line-height: 1.2;
     font-weight: 600;
     color: var(--green-dark);
 }

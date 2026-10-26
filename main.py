@@ -77,8 +77,9 @@ class Book:
     style: str  # The style string, sent unchanged on every call for this book.
     photo: bytes  # The upload, upright and downscaled, kept for the face.
     reference: tuple[str, bytes]
-    # art[0] is the cover, art[n] is page n. Each entry is {"mime", "data"},
-    # {"error"}, or both when an edit failed on a page that was fine.
+    # art[0] is the cover, art[n] is page n. Each entry is {"mime", "data",
+    # "layout"}, {"error"}, or both when an edit failed on a page that was
+    # fine. "layout" says where the text goes (see book.layout).
     art: list[dict] = field(default_factory=list)
     # The built PDF, kept until a page changes so repeat downloads are instant.
     pdf: bytes | None = None
@@ -132,15 +133,24 @@ def _shrink_photo(photo_bytes: bytes) -> bytes:
     return out.getvalue()
 
 
-async def _render(found: Book, page, delay: float = 0) -> dict:
+async def _finished(found: Book, spec, mime: str, data: bytes) -> dict:
+    """A drawn page plus where its text goes, placed clear of any faces."""
+    try:
+        faces = await asyncio.to_thread(imagegen.find_faces, data)
+    except Exception:
+        faces = []  # Couldn't tell: fall back to the storyboard's text band.
+    return {"mime": mime, "data": data, "layout": book.layout(spec, found.about["name"], faces)}
+
+
+async def _render(found: Book, spec, delay: float = 0) -> dict:
     await asyncio.sleep(delay)
     try:
         mime, data = await asyncio.to_thread(
-            imagegen.render_page, found.reference[1], found.photo, page, found.style
+            imagegen.render_page, found.reference[1], found.photo, spec, found.style
         )
-        return {"mime": mime, "data": data}
     except Exception as exc:
         return {"error": str(exc)}
+    return await _finished(found, spec, mime, data)
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -209,6 +219,7 @@ def show_book(request: Request, book_id: str):
         entry = {"page": spec, "error": art.get("error")}
         if "data" in art:
             entry["image"] = _data_url(art["mime"], art["data"])
+            entry["layout"] = art["layout"]
         entries.append(entry)
 
     return templates.TemplateResponse(
@@ -253,7 +264,7 @@ async def edit_page(book_id: str, number: int, instruction: str = Form(...)):
                 found.style,
                 instruction,
             )
-            found.art[number] = {"mime": mime, "data": data}
+            found.art[number] = await _finished(found, _specs()[number], mime, data)
             found.pdf = None
         except Exception as exc:
             found.art[number] = {**art, "error": f"Edit failed: {exc}"}
@@ -267,10 +278,8 @@ def download_pdf(book_id: str):
         raise HTTPException(409, "Some pages are missing. Redo them before downloading.")
 
     if found.pdf is None:
-        cover, *pages = found.art
         found.pdf = book.build_pdf(
-            cover["data"],
-            [(spec, art["data"]) for spec, art in zip(pages_to_build(), pages)],
+            [(spec, art["data"], art["layout"]) for spec, art in zip(_specs(), found.art)],
             found.about,
             found.reference[1],
         )

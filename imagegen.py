@@ -1,5 +1,5 @@
 """
-Wraps the three kinds of calls this app makes to Gemini 2.5 Flash Image:
+Wraps the calls this app makes to Gemini:
 
 1. make_reference() - turn the uploaded photo into one full-body character
    reference of the child as Jack. This image is the single source of truth
@@ -9,31 +9,46 @@ Wraps the three kinds of calls this app makes to Gemini 2.5 Flash Image:
    cartoon's) and the book's style string, unchanged, every time.
 3. edit_page()      - change one thing on an already-drawn page instead of
    regenerating it, so everything else on the page stays put.
+4. find_faces()     - ask a fast text model where the faces are on a finished
+   page, so the story text can be placed where it won't cover one.
 
 The model never draws the story text: every prompt asks for no lettering,
 and the PDF layer adds the text afterwards.
 
-Each function makes one API call, retried only when Gemini says it is rate
-limited or temporarily unavailable. Safety blocks are never retried: the same
-prompt would just be blocked again.
+Every page image comes back exactly 4:3. The model sometimes copies the tall
+reference's shape and pads the picture with white or gray bars; those are
+trimmed off, a heavily padded page is redrawn once, and whatever is left is
+fitted to 4:3.
+
+Calls are retried only when Gemini says it is rate limited or temporarily
+unavailable. Safety blocks are never retried: the same prompt would just be
+blocked again.
 """
 
+import json
 import os
 import time
 from io import BytesIO
 
 from google import genai
 from google.genai import errors, types
-from PIL import Image, ImageOps
+from PIL import Image, ImageEnhance, ImageFilter, ImageOps, ImageStat
 
 from story import CAST, Page
 
 MODEL = "gemini-2.5-flash-image"
+# gemini-2.5-flash is closed to new API keys; this is its named successor.
+DETECT_MODEL = "gemini-3.8-flash"
 ASPECT_RATIO = "4:3"
+PAGE_ASPECT = 4 / 3
 
 # Longest side of images sent to the model. Phone photos are far bigger than
 # the model needs, and bigger uploads only make the call slower.
 MAX_INPUT_SIDE = 1536
+
+# A page that loses more than this share of its area to padding bars is
+# redrawn once rather than just cropped.
+MAX_BLANK_SHARE = 0.06
 
 IDENTITY = (
     "Keep the child's real facial identity so family would instantly "
@@ -49,6 +64,13 @@ IDENTITY = (
 PROPORTIONS = (
     "Use natural, true-to-life body proportions for their age, with a "
     "normal-sized head in proportion to the body."
+)
+
+# The reference image is tall; without this the model sometimes copies its
+# shape and pads the wide page with blank bars.
+FILL_FRAME = (
+    "Fill the entire wide 4:3 landscape frame edge to edge with the scene: "
+    "no borders, frames, white or gray margins, letterboxing or split panels."
 )
 
 NO_TEXT = (
@@ -82,22 +104,14 @@ def load_image(data: bytes) -> Image.Image:
     return image
 
 
-def _call_model(
-    prompt: str, *images: Image.Image, aspect_ratio: str = ASPECT_RATIO
-) -> tuple[str, bytes]:
-    """Send one prompt + reference images, return (mime_type, image_bytes)."""
+def _generate(model: str, contents: list, config: types.GenerateContentConfig):
+    """One generate_content call, retried on rate limits and server errors."""
     wait = RETRY_WAIT_SECONDS
     for attempt in range(1, ATTEMPTS + 1):
         try:
-            response = _get_client().models.generate_content(
-                model=MODEL,
-                contents=[prompt, *images],
-                config=types.GenerateContentConfig(
-                    response_modalities=["IMAGE"],
-                    image_config=types.ImageConfig(aspect_ratio=aspect_ratio),
-                ),
+            return _get_client().models.generate_content(
+                model=model, contents=contents, config=config
             )
-            break
         except errors.APIError as exc:
             if exc.code not in RETRYABLE_CODES:
                 raise
@@ -108,6 +122,20 @@ def _call_model(
                 ) from exc
             time.sleep(wait)
             wait *= 2
+
+
+def _call_model(
+    prompt: str, *images: Image.Image, aspect_ratio: str = ASPECT_RATIO
+) -> tuple[str, bytes]:
+    """Send one prompt + reference images, return (mime_type, image_bytes)."""
+    response = _generate(
+        MODEL,
+        [prompt, *images],
+        types.GenerateContentConfig(
+            response_modalities=["IMAGE"],
+            image_config=types.ImageConfig(aspect_ratio=aspect_ratio),
+        ),
+    )
 
     # A blocked request can come back with no candidates or no content at all.
     candidate = response.candidates[0] if response.candidates else None
@@ -120,6 +148,72 @@ def _call_model(
         "Gemini returned no image (likely blocked by a safety filter). "
         f"Text response: {response.text!r}"
     )
+
+
+def _is_blank_strip(strip: Image.Image) -> bool:
+    """A padding bar: flat (almost no variation) and a light, colorless gray
+    or white. Real sky has texture or color, so it doesn't match."""
+    stat = ImageStat.Stat(strip)
+    r, g, b = stat.mean
+    return (
+        max(stat.stddev) < 6
+        and min(r, g, b) > 170
+        and max(r, g, b) - min(r, g, b) < 14
+    )
+
+
+def _trim_bars(image: Image.Image) -> Image.Image:
+    """Crop off blank bars from each edge, never more than half the image."""
+    w, h = image.size
+    top, bottom, left, right = 0, h, 0, w
+    while top < h // 2 and _is_blank_strip(image.crop((0, top, w, top + 1))):
+        top += 1
+    while bottom > h // 2 and _is_blank_strip(image.crop((0, bottom - 1, w, bottom))):
+        bottom -= 1
+    while left < w // 2 and _is_blank_strip(image.crop((left, top, left + 1, bottom))):
+        left += 1
+    while right > w // 2 and _is_blank_strip(image.crop((right - 1, top, right, bottom))):
+        right -= 1
+    return image.crop((left, top, right, bottom))
+
+
+def _fit_page(image: Image.Image) -> Image.Image:
+    """Make the picture exactly 4:3. Close to 4:3: crop the overflow. Far
+    off: center it whole over a blurred, enlarged copy of itself, rather than
+    cropping away heads or leaving blank space."""
+    w, h = image.size
+    if abs((w / h) / PAGE_ASPECT - 1) < 0.12:
+        if w / h > PAGE_ASPECT:
+            new_w = round(h * PAGE_ASPECT)
+            return image.crop(((w - new_w) // 2, 0, (w - new_w) // 2 + new_w, h))
+        new_h = round(w / PAGE_ASPECT)
+        return image.crop((0, (h - new_h) // 2, w, (h - new_h) // 2 + new_h))
+
+    out_w = max(w, round(h * PAGE_ASPECT))
+    size = (out_w, round(out_w / PAGE_ASPECT))
+    backdrop = ImageOps.fit(image, size).filter(ImageFilter.GaussianBlur(40))
+    backdrop = ImageEnhance.Brightness(backdrop).enhance(0.85)
+    image = ImageOps.contain(image, size)
+    backdrop.paste(image, ((size[0] - image.width) // 2, (size[1] - image.height) // 2))
+    return backdrop
+
+
+def _draw_page(prompt: str, *images: Image.Image) -> tuple[str, bytes]:
+    """Generate one page image and return it as an exactly-4:3 PNG."""
+    best, best_blank = None, 1.0
+    for _ in range(2):
+        _, data = _call_model(prompt, *images)
+        raw = Image.open(BytesIO(data)).convert("RGB")
+        trimmed = _trim_bars(raw)
+        blank = 1 - (trimmed.width * trimmed.height) / (raw.width * raw.height)
+        if blank < best_blank:
+            best, best_blank = trimmed, blank
+        if blank <= MAX_BLANK_SHARE:
+            break
+
+    out = BytesIO()
+    _fit_page(best).save(out, "PNG")
+    return "image/png", out.getvalue()
 
 
 def make_reference(
@@ -165,10 +259,11 @@ def render_page(
         f"Jack on this page: {page.jack}\n"
         f"Light and palette: {page.light}\n"
         f"Text space: {page.text_zone_prompt} Story text will be added "
-        "there later.\n"
+        "there later, so keep every face out of that area.\n"
+        f"Framing: {FILL_FRAME}\n"
         f"{NO_TEXT}"
     )
-    return _call_model(prompt, reference, photo)
+    return _draw_page(prompt, reference, photo)
 
 
 def edit_page(
@@ -189,6 +284,28 @@ def edit_page(
         f"lighting, palette, background and the empty text area. Art style: "
         f"{style} Jack must still match the character reference (second "
         "image) in hair and clothes, and the real child in the photo (third "
-        f"image) in the face.\n{NO_TEXT}"
+        f"image) in the face.\n{FILL_FRAME}\n{NO_TEXT}"
     )
-    return _call_model(prompt, page_image, reference, photo)
+    return _draw_page(prompt, page_image, reference, photo)
+
+
+def find_faces(image_bytes: bytes) -> list[tuple[float, float, float, float]]:
+    """Boxes (top, left, bottom, right), as fractions of the image, around
+    every face or head on a page."""
+    prompt = (
+        "Find every face or head of a person or animal in this illustration, "
+        "including small ones in the background and heads seen from behind. "
+        'Return a JSON list of objects like {"box_2d": [ymin, xmin, ymax, '
+        "xmax]} with coordinates on a 0-1000 scale. Return [] if there are "
+        "none."
+    )
+    response = _generate(
+        DETECT_MODEL,
+        [prompt, load_image(image_bytes)],
+        types.GenerateContentConfig(response_mime_type="application/json"),
+    )
+    boxes = []
+    for item in json.loads(response.text or "[]"):
+        y0, x0, y1, x1 = (min(max(v / 1000, 0.0), 1.0) for v in item["box_2d"])
+        boxes.append((y0, x0, y1, x1))
+    return boxes
