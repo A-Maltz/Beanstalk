@@ -20,6 +20,12 @@
     box-sizing: border-box;
 }
 
+/* Rules like .btn { display: inline-flex } would otherwise beat the hidden
+   attribute and show elements that should be hidden. */
+[hidden] {
+    display: none !important;
+}
+
 body {
     font-family: "Nunito", system-ui, sans-serif;
     background: var(--bg);
@@ -298,10 +304,17 @@ form {
     pointer-events: none;
 }
 
+/* Equal-height tiles even when one label wraps to two lines. */
+.tile {
+    display: flex;
+}
+
 .tile-body {
+    flex: 1;
     display: flex;
     flex-direction: column;
     align-items: center;
+    justify-content: center;
     gap: 0.35rem;
     padding: 1rem 0.5rem;
     border: 2px solid var(--line);
@@ -504,6 +517,17 @@ img {
 
 .download {
     margin-top: 1rem;
+}
+
+.download .btn:disabled {
+    cursor: not-allowed;
+}
+
+.download-note {
+    margin-top: 0.6rem !important;
+    font-size: 0.95rem !important;
+    color: var(--danger) !important;
+    font-weight: 600;
 }
 
 .reader {

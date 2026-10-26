@@ -2,8 +2,9 @@
 The book, as data. Everything the image model sees about the story comes
 from here, so the wording stays identical from call to call.
 
-STYLE and the CAST descriptions are fixed strings: they are pasted verbatim
-into every prompt and must never be reworded mid-book, or the look drifts.
+The style is picked once per book from STYLES, and that exact string is then
+pasted verbatim into every prompt for the book - never reworded mid-book, or
+the look drifts. The CAST descriptions are fixed the same way.
 
 To add a page (page 4, the beanstalk at dawn, is sketched below), append a
 Page and raise BUILD_PAGES. Nothing else needs to change.
@@ -11,10 +12,31 @@ Page and raise BUILD_PAGES. Nothing else needs to change.
 
 from dataclasses import dataclass
 
-STYLE = (
-    "Modern 3D animated feature - rounded forms, large expressive eyes, "
-    "soft rim light."
-)
+# Label -> (emoji for the picker, the style string sent to the model).
+# The first one is the default: the house style for the book.
+STYLES = {
+    "3D animated": (
+        "🎬",
+        "Modern 3D animated feature - rounded forms, large expressive eyes, "
+        "soft rim light.",
+    ),
+    "Storybook watercolor": (
+        "🎨",
+        "Classic storybook watercolor - soft washes, visible paper texture, "
+        "gentle ink outlines, warm muted colors.",
+    ),
+    "Comic book": (
+        "💥",
+        "Bold comic book art - clean black ink outlines, flat bright colors, "
+        "halftone shading, dynamic lighting.",
+    ),
+    "Anime": (
+        "🌸",
+        "Hand-drawn anime feature film - clean line art, cel shading, "
+        "detailed eyes, painterly backgrounds.",
+    ),
+}
+DEFAULT_STYLE = next(iter(STYLES))
 
 # Recurring characters, described the same way on every page they appear in.
 CAST = {

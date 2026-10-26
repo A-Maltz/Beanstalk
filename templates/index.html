@@ -14,7 +14,7 @@
         <div class="hero-inner">
             <span class="hero-badge">📖 A picture book starring your child</span>
             <h1>Put yourself in <em>Jack and the Beanstalk</em></h1>
-            <p>Share a photo, pick a look, tell us a little about them, and we'll draw them into the story as Jack.</p>
+            <p>Share a photo, pick a style and a look, tell us a little about them, and we'll draw them into the story as Jack.</p>
         </div>
     </header>
 
@@ -53,9 +53,26 @@
                 </div>
             </section>
 
-            <!-- Step 2: the character -->
+            <!-- Step 2: art style, used for every page of this book -->
             <section class="card">
-                <h2><span class="step">2</span> Jack's look</h2>
+                <h2><span class="step">2</span> Art style</h2>
+                <p class="hint">The whole book is drawn in this one style.</p>
+                <div class="tiles">
+                    {% for label, (icon, _) in styles.items() %}
+                    <label class="tile">
+                        <input type="radio" name="style" value="{{ label }}" {% if loop.first %}checked{% endif %}>
+                        <span class="tile-body">
+                            <span class="tile-icon">{{ icon }}</span>
+                            <span class="tile-label">{{ label }}</span>
+                        </span>
+                    </label>
+                    {% endfor %}
+                </div>
+            </section>
+
+            <!-- Step 3: the character -->
+            <section class="card">
+                <h2><span class="step">3</span> Jack's look</h2>
                 <p class="hint">Chosen once, worn on every page of the book.</p>
                 {% for group in character_options %}
                 <fieldset class="option-group">
@@ -72,9 +89,9 @@
                 {% endfor %}
             </section>
 
-            <!-- Step 3: About Me page -->
+            <!-- Step 4: About Me page -->
             <section class="card">
-                <h2><span class="step">3</span> About me</h2>
+                <h2><span class="step">4</span> About me</h2>
                 <p class="hint">This goes on the last page of the book.</p>
 
                 <div class="option-group">

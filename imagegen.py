@@ -3,9 +3,10 @@ Wraps the three kinds of calls this app makes to Gemini 2.5 Flash Image:
 
 1. make_reference() - turn the uploaded photo into one full-body character
    reference of the child as Jack. This image is the single source of truth
-   for the child's face and clothes for the whole book.
+   for the child's clothes and look for the whole book.
 2. render_page()    - draw one storyboard page, passing that same reference
-   image and the same STYLE string every time.
+   image, the original photo (so the face stays the child's, not a generic
+   cartoon's) and the book's style string, unchanged, every time.
 3. edit_page()      - change one thing on an already-drawn page instead of
    regenerating it, so everything else on the page stays put.
 
@@ -20,12 +21,25 @@ from io import BytesIO
 
 from google import genai
 from google.genai import types
-from PIL import Image
+from PIL import Image, ImageOps
 
-from story import CAST, STYLE, Page
+from story import CAST, Page
 
 MODEL = "gemini-2.5-flash-image"
 ASPECT_RATIO = "4:3"
+
+# Longest side of images sent to the model. Phone photos are far bigger than
+# the model needs, and bigger uploads only make the call slower.
+MAX_INPUT_SIDE = 1536
+
+IDENTITY = (
+    "Keep the child's real facial identity so family would instantly "
+    "recognize them: the same face shape and jawline, eye shape, spacing and "
+    "color, eyebrow shape, nose shape and width, lip shape, ears, hairline, "
+    "exact hairstyle and hair color, skin tone, and any glasses, freckles or "
+    "moles. Stylize the rendering, not the features: do not swap in a "
+    "generic cartoon face, and do not beautify, slim, or change their age."
+)
 
 NO_TEXT = (
     "Do not draw any text, letters, words, numbers, captions, signs, logos, "
@@ -43,6 +57,14 @@ def _get_client() -> genai.Client:
             raise RuntimeError("GEMINI_API_KEY is not set")
         _client = genai.Client(api_key=api_key)
     return _client
+
+
+def load_image(data: bytes) -> Image.Image:
+    """Open an image upright (phone photos store rotation in EXIF) and no
+    bigger than the model needs."""
+    image = ImageOps.exif_transpose(Image.open(BytesIO(data))).convert("RGB")
+    image.thumbnail((MAX_INPUT_SIDE, MAX_INPUT_SIDE))
+    return image
 
 
 def _call_model(
@@ -68,38 +90,43 @@ def _call_model(
     )
 
 
-def make_reference(photo_bytes: bytes, *, outfit: str, accessory: str) -> tuple[str, bytes]:
-    photo = Image.open(BytesIO(photo_bytes))
+def make_reference(
+    photo_bytes: bytes, style: str, *, outfit: str, accessory: str
+) -> tuple[str, bytes]:
+    photo = load_image(photo_bytes)
 
     accessory_text = f", with {accessory}" if accessory else ""
     prompt = (
         "Create a character reference image of the child in this photo as "
         "Jack, the hero of a Jack and the Beanstalk picture book.\n"
-        f"Art style: {STYLE}\n"
-        "Identity: keep the child's exact facial identity - face shape, eye "
-        "shape and color, nose, mouth, skin tone, hairstyle and hair color, "
-        "and any distinguishing features such as glasses or freckles. Change "
-        "only the art style, never the identity or apparent age.\n"
+        f"Art style: {style}\n"
+        f"Identity: {IDENTITY}\n"
         f"Clothes: {outfit}{accessory_text}.\n"
         "Pose: full body, standing, facing the viewer, arms relaxed, a "
-        "friendly neutral expression, evenly front-lit, on a plain light-gray "
-        f"background.\n{NO_TEXT}"
+        "friendly natural smile, evenly front-lit, on a plain light-gray "
+        "background. Frame it tightly so the head is large and the face is "
+        f"sharp and detailed.\n{NO_TEXT}"
     )
     return _call_model(prompt, photo, aspect_ratio="3:4")
 
 
-def render_page(reference_bytes: bytes, page: Page) -> tuple[str, bytes]:
-    reference = Image.open(BytesIO(reference_bytes))
+def render_page(
+    reference_bytes: bytes, photo_bytes: bytes, page: Page, style: str
+) -> tuple[str, bytes]:
+    reference = load_image(reference_bytes)
+    photo = load_image(photo_bytes)
 
     cast = "\n".join(f"- {CAST[key]}" for key in page.cast)
     cast_text = f"Other characters:\n{cast}\n" if cast else ""
     prompt = (
         f"Full-bleed illustration for page {page.number} of a children's "
         "picture book of Jack and the Beanstalk.\n"
-        f"Art style: {STYLE}\n"
-        "Jack: the child in the reference image. Same face, same hair, same "
-        "skin tone and exactly the same clothes as the reference - do not "
-        "redesign the character or change the outfit.\n"
+        f"Art style: {style}\n"
+        "Jack: the child shown in both images. The first image is the "
+        "character reference: match its art style, hair and exactly the same "
+        "clothes - do not redesign the character or change the outfit. The "
+        "second image is a real photo of the same child: use it for the "
+        f"face. {IDENTITY}\n"
         f"{cast_text}"
         f"Scene: {page.scene}\n"
         f"Jack on this page: {page.jack}\n"
@@ -108,19 +135,27 @@ def render_page(reference_bytes: bytes, page: Page) -> tuple[str, bytes]:
         "there later.\n"
         f"{NO_TEXT}"
     )
-    return _call_model(prompt, reference)
+    return _call_model(prompt, reference, photo)
 
 
-def edit_page(page_bytes: bytes, reference_bytes: bytes, instruction: str) -> tuple[str, bytes]:
-    page_image = Image.open(BytesIO(page_bytes))
-    reference = Image.open(BytesIO(reference_bytes))
+def edit_page(
+    page_bytes: bytes,
+    reference_bytes: bytes,
+    photo_bytes: bytes,
+    style: str,
+    instruction: str,
+) -> tuple[str, bytes]:
+    page_image = load_image(page_bytes)
+    reference = load_image(reference_bytes)
+    photo = load_image(photo_bytes)
 
     prompt = (
         "Edit the first image. Change only this: "
         f"{instruction.rstrip('.')}.\n"
         "Keep everything else exactly as it is - composition, camera, "
         f"lighting, palette, background and the empty text area. Art style: "
-        f"{STYLE} Jack must still match the character in the second image: "
-        f"same face, hair and clothes.\n{NO_TEXT}"
+        f"{style} Jack must still match the character reference (second "
+        "image) in hair and clothes, and the real child in the photo (third "
+        f"image) in the face.\n{NO_TEXT}"
     )
-    return _call_model(prompt, page_image, reference)
+    return _call_model(prompt, page_image, reference, photo)

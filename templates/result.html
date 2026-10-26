@@ -16,9 +16,10 @@
             <h1>Jack and the Beanstalk, starring {{ about.name }}</h1>
             <div class="download">
                 {% if complete %}
-                <a class="btn btn-primary btn-big" href="/book/{{ book_id }}/pdf">⬇ Download the book (PDF)</a>
+                <a class="btn btn-primary btn-big" href="/book/{{ book_id }}/pdf" download>⬇ Download the book (PDF)</a>
                 {% else %}
-                <p class="hint">A page didn't draw. Turn to it and redraw it, then download the book.</p>
+                <button class="btn btn-primary btn-big" type="button" disabled>⬇ Download the book (PDF)</button>
+                <p class="download-note">A page didn't draw. Turn to it and press Redraw page, then download.</p>
                 {% endif %}
             </div>
         </div>

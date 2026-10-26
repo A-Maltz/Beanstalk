@@ -12,10 +12,18 @@ What still needs work in this build (3 of 20 pages: storyboard, prompts, PDF).
   window, level with Jack in the doorway, and the beans float beside the wall
   instead of visibly falling into the garden. The prompt needs a clearer
   vertical composition (camera angle, "two-storey cottage").
-- **Identity drift is untested beyond one run.** Each page is drawn only from
-  the single reference image. I haven't yet run the same photo 5+ times to see
-  how often Jack's face changes between page 1 and page 3, especially at page
-  3's small size in the doorway, where the face has the fewest pixels.
+- **Likeness is weak.** The first real test didn't look much like the person
+  in the photo. Pages now get the original photo alongside the cartoon
+  reference, and the prompt spells out which features to keep, but this
+  hasn't been re-tested yet. "Large expressive eyes" in the 3D style pulls
+  faces toward a generic cartoon, so likeness may differ by style.
+- **Identity drift is untested beyond one run.** I haven't yet run the same
+  photo 5+ times to see how often Jack's face changes between page 1 and
+  page 3, especially at page 3's small size in the doorway, where the face
+  has the fewest pixels.
+- **Style is picked per book, but only 3D has been tested.** Watercolor, comic
+  and anime prompts haven't been checked for text in the art or for keeping
+  the text zones clear.
 - **The mother and Milky-White can drift too.** They're held only by a fixed
   text description in `story.py` (CAST), not by a reference image. If the
   mother looks different on pages 1 and 3, generate a reference for her once

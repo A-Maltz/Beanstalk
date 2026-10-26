@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import uuid
+from io import BytesIO
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -16,7 +17,7 @@ from fastapi.templating import Jinja2Templates
 
 import book
 import imagegen
-from story import pages_to_build
+from story import DEFAULT_STYLE, STYLES, pages_to_build
 
 app = FastAPI()
 app.mount("/static", StaticFiles(directory="static"), name="static")
@@ -69,6 +70,8 @@ MAX_BOOKS = 10
 @dataclass
 class Book:
     about: dict
+    style: str  # The style string, sent unchanged on every call for this book.
+    photo: bytes  # The upload, upright and downscaled, kept for the face.
     reference: tuple[str, bytes]
     # One entry per storyboard page: {"mime", "data"} or {"error"}.
     pages: list[dict] = field(default_factory=list)
@@ -91,6 +94,7 @@ def _pick(group: dict, submitted: str | None) -> str:
 
 def _form_context(**extra) -> dict:
     return {
+        "styles": STYLES,
         "character_options": CHARACTER_OPTIONS,
         "about_limits": ABOUT_LIMITS,
         **extra,
@@ -110,9 +114,17 @@ def _get_page(found: Book, number: int) -> dict:
     return found.pages[number - 1]
 
 
-async def _render(reference_bytes: bytes, page) -> dict:
+def _shrink_photo(photo_bytes: bytes) -> bytes:
+    out = BytesIO()
+    imagegen.load_image(photo_bytes).save(out, "JPEG", quality=90)
+    return out.getvalue()
+
+
+async def _render(found: Book, page) -> dict:
     try:
-        mime, data = await asyncio.to_thread(imagegen.render_page, reference_bytes, page)
+        mime, data = await asyncio.to_thread(
+            imagegen.render_page, found.reference[1], found.photo, page, found.style
+        )
         return {"mime": mime, "data": data}
     except Exception as exc:
         return {"error": str(exc)}
@@ -124,8 +136,13 @@ def index(request: Request):
 
 
 @app.post("/generate")
-async def generate(request: Request, photo: UploadFile, name: str = Form(...)):
+async def generate(
+    request: Request, photo: UploadFile, name: str = Form(...), style: str = Form(DEFAULT_STYLE)
+):
     form = await request.form()
+    if style not in STYLES:
+        style = DEFAULT_STYLE
+    style_text = STYLES[style][1]
     about = {
         key: str(form.get(key, "")).strip()[:limit]
         for key, limit in ABOUT_LIMITS.items()
@@ -136,12 +153,18 @@ async def generate(request: Request, photo: UploadFile, name: str = Form(...)):
         )
     phrases = {group["name"]: _pick(group, form.get(group["name"])) for group in CHARACTER_OPTIONS}
 
-    photo_bytes = await photo.read()
+    try:
+        photo_bytes = _shrink_photo(await photo.read())
+    except Exception:
+        return templates.TemplateResponse(
+            request, "index.html", _form_context(error="That file doesn't look like a photo we can read.")
+        )
 
     try:
         reference = await asyncio.to_thread(
             imagegen.make_reference,
             photo_bytes,
+            style_text,
             outfit=phrases["outfit"],
             accessory=phrases["accessory"],
         )
@@ -150,11 +173,12 @@ async def generate(request: Request, photo: UploadFile, name: str = Form(...)):
             request, "index.html", _form_context(error=str(exc))
         )
 
+    found = Book(about=about, style=style_text, photo=photo_bytes, reference=reference)
     # Every page is drawn from the same reference, so they can run at once.
-    pages = await asyncio.gather(*(_render(reference[1], page) for page in pages_to_build()))
+    found.pages = list(await asyncio.gather(*(_render(found, page) for page in pages_to_build())))
 
     book_id = uuid.uuid4().hex
-    BOOKS[book_id] = Book(about=about, reference=reference, pages=list(pages))
+    BOOKS[book_id] = found
     while len(BOOKS) > MAX_BOOKS:
         BOOKS.popitem(last=False)
 
@@ -190,7 +214,7 @@ async def redo_page(book_id: str, number: int):
     """Redraw one page from scratch, from the same reference image."""
     found = _get_book(book_id)
     _get_page(found, number)
-    found.pages[number - 1] = await _render(found.reference[1], pages_to_build()[number - 1])
+    found.pages[number - 1] = await _render(found, pages_to_build()[number - 1])
     return RedirectResponse(f"/book/{book_id}#page-{number}", status_code=303)
 
 
@@ -203,7 +227,12 @@ async def edit_page(book_id: str, number: int, instruction: str = Form(...)):
     if "data" in art and instruction:
         try:
             mime, data = await asyncio.to_thread(
-                imagegen.edit_page, art["data"], found.reference[1], instruction
+                imagegen.edit_page,
+                art["data"],
+                found.reference[1],
+                found.photo,
+                found.style,
+                instruction,
             )
             found.pages[number - 1] = {"mime": mime, "data": data}
         except Exception as exc:
