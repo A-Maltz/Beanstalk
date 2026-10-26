@@ -1,53 +1,41 @@
+import asyncio
 import base64
+import uuid
+from collections import OrderedDict
+from dataclasses import dataclass, field
 
 from dotenv import load_dotenv
 
 load_dotenv()
 
-from fastapi import FastAPI, Form, Request, UploadFile
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, Form, HTTPException, Request, UploadFile
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+import book
 import imagegen
+from story import pages_to_build
 
 app = FastAPI()
 app.mount("/static", StaticFiles(directory="static"), name="static")
 templates = Jinja2Templates(directory="templates")
 
-# Art style -> emoji shown on its picker tile.
-STYLES = {
-    "comic book": "💥",
-    "Pixar-style 3D": "🎬",
-    "anime": "🌸",
-    "storybook watercolor": "🎨",
-}
-
 # Customization groups shown on the form. Each option maps a short label
 # (what the user sees and submits) to the phrase inserted into the prompt.
 # The first choice is the default. Only these exact labels are accepted.
+# These shape the one reference image, so they apply to every page.
 CHARACTER_OPTIONS = [
     {
         "name": "outfit",
         "label": "Outfit",
         "choices": {
-            "Farm clothes": "simple rustic medieval clothing like a folk-tale farmhand",
-            "Knight": "shining knight's armor with a small tunic over it",
+            "Farm clothes": "a simple rust-red linen tunic, brown trousers, a rope belt and worn leather boots",
+            "Knight": "shining knight's armor with a small blue tunic over it",
             "Royalty": "an elegant royal outfit with a small golden crown",
             "Wizard": "a flowing starry wizard's robe",
             "Explorer": "a rugged explorer's outfit with boots and a rope coiled at the hip",
             "My own clothes": "the same clothes they are wearing in the photo",
-        },
-    },
-    {
-        "name": "expression",
-        "label": "Expression",
-        "choices": {
-            "Cheerful": "a big cheerful smile",
-            "Determined": "a determined, brave look",
-            "Amazed": "a wide-eyed amazed look",
-            "Mischievous": "a playful, mischievous grin",
-            "Calm": "a calm, gentle expression",
         },
     },
     {
@@ -64,57 +52,25 @@ CHARACTER_OPTIONS = [
     },
 ]
 
-SCENE_OPTIONS = [
-    {
-        "name": "time_of_day",
-        "label": "Time of day",
-        "choices": {
-            "Sunny morning": "on a bright sunny morning",
-            "Golden sunset": "at golden-hour sunset with warm glowing light",
-            "Starry night": "at night under a sky full of stars and a big moon",
-            "Misty dawn": "at dawn with soft mist drifting across the land",
-        },
-    },
-    {
-        "name": "season",
-        "label": "Season",
-        "choices": {
-            "Spring": "in spring, with fresh green fields and blossoms",
-            "Summer": "in high summer, lush and green",
-            "Autumn": "in autumn, with orange and red leaves",
-            "Winter": "in winter, with a light dusting of snow",
-        },
-    },
-    {
-        "name": "mood",
-        "label": "Color mood",
-        "choices": {
-            "Bright & vibrant": "bright, vibrant, saturated colors",
-            "Soft pastel": "soft pastel colors",
-            "Cozy & warm": "cozy, warm earthy tones",
-            "Epic & dramatic": "dramatic, high-contrast cinematic lighting",
-        },
-    },
-    {
-        "name": "framing",
-        "label": "Camera",
-        "choices": {
-            "Balanced": "a balanced medium shot",
-            "Wide & epic": "a wide, epic shot showing lots of the landscape",
-            "Close-up": "a closer shot focused on the character",
-            "Looking up": "a low angle looking up, emphasizing height and scale",
-        },
-    },
-]
+# Max lengths for the About Me fields.
+ABOUT_LIMITS = {"name": 40, "age": 10, "favorites": 120, "about": 300}
+EDIT_MAX = 200
 
-EXTRA_DETAILS_MAX = 200
+PDF_FILENAME = "JackAndTheBeanstalk.pdf"
 
-# The two fixed scenes this assignment asks for. The caption shown under
-# each generated image is exactly this text - the scene spec sent to the model.
-SCENES = [
-    "Jack is planting the seeds.",
-    "Jack is climbing the beanstalk.",
-]
+# Finished books live in memory, newest last, until they're pushed out.
+MAX_BOOKS = 10
+
+
+@dataclass
+class Book:
+    about: dict
+    reference: tuple[str, bytes]
+    # One entry per storyboard page: {"mime", "data"} or {"error"}.
+    pages: list[dict] = field(default_factory=list)
+
+
+BOOKS: OrderedDict[str, Book] = OrderedDict()
 
 
 def _data_url(mime_type: str, data: bytes) -> str:
@@ -122,21 +78,40 @@ def _data_url(mime_type: str, data: bytes) -> str:
     return f"data:{mime_type};base64,{encoded}"
 
 
-def _pick(group: dict, submitted: str | None) -> tuple[str, str]:
-    """Return (label, prompt phrase), falling back to the default choice."""
+def _pick(group: dict, submitted: str | None) -> str:
+    """Return the prompt phrase, falling back to the default choice."""
     choices = group["choices"]
     label = submitted if submitted in choices else next(iter(choices))
-    return label, choices[label]
+    return choices[label]
 
 
 def _form_context(**extra) -> dict:
     return {
-        "styles": STYLES,
         "character_options": CHARACTER_OPTIONS,
-        "scene_options": SCENE_OPTIONS,
-        "extra_max": EXTRA_DETAILS_MAX,
+        "about_limits": ABOUT_LIMITS,
         **extra,
     }
+
+
+def _get_book(book_id: str) -> Book:
+    found = BOOKS.get(book_id)
+    if found is None:
+        raise HTTPException(404, "This book has expired. Please make a new one.")
+    return found
+
+
+def _get_page(found: Book, number: int) -> dict:
+    if not 1 <= number <= len(found.pages):
+        raise HTTPException(404, "No such page.")
+    return found.pages[number - 1]
+
+
+async def _render(reference_bytes: bytes, page) -> dict:
+    try:
+        mime, data = await asyncio.to_thread(imagegen.render_page, reference_bytes, page)
+        return {"mime": mime, "data": data}
+    except Exception as exc:
+        return {"error": str(exc)}
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -144,33 +119,26 @@ def index(request: Request):
     return templates.TemplateResponse(request, "index.html", _form_context())
 
 
-@app.post("/generate", response_class=HTMLResponse)
-async def generate(request: Request, photo: UploadFile, style: str = Form(...)):
+@app.post("/generate")
+async def generate(request: Request, photo: UploadFile, name: str = Form(...)):
     form = await request.form()
-    if style not in STYLES:
-        style = next(iter(STYLES))
-
-    picked = {
-        group["name"]: _pick(group, form.get(group["name"]))
-        for group in CHARACTER_OPTIONS + SCENE_OPTIONS
+    about = {
+        key: str(form.get(key, "")).strip()[:limit]
+        for key, limit in ABOUT_LIMITS.items()
     }
-    phrases = {name: phrase for name, (_, phrase) in picked.items()}
-    extra = str(form.get("extra", "")).strip()[:EXTRA_DETAILS_MAX]
-
-    # Chips summarizing the user's choices on the result page.
-    summary = [STYLES[style] + " " + style] + [
-        label for name, (label, _) in picked.items()
-        if not (name == "accessory" and label == "None")
-    ]
+    if not about["name"]:
+        return templates.TemplateResponse(
+            request, "index.html", _form_context(error="Please tell us the child's name.")
+        )
+    phrases = {group["name"]: _pick(group, form.get(group["name"])) for group in CHARACTER_OPTIONS}
 
     photo_bytes = await photo.read()
 
     try:
-        cartoon_mime, cartoon_bytes = imagegen.cartoonify(
+        reference = await asyncio.to_thread(
+            imagegen.make_reference,
             photo_bytes,
-            style,
             outfit=phrases["outfit"],
-            expression=phrases["expression"],
             accessory=phrases["accessory"],
         )
     except Exception as exc:
@@ -178,31 +146,80 @@ async def generate(request: Request, photo: UploadFile, style: str = Form(...)):
             request, "index.html", _form_context(error=str(exc))
         )
 
-    scenes = []
-    for caption in SCENES:
-        try:
-            mime, data = imagegen.place_in_scene(
-                cartoon_bytes,
-                caption,
-                style,
-                expression=phrases["expression"],
-                time_of_day=phrases["time_of_day"],
-                season=phrases["season"],
-                mood=phrases["mood"],
-                framing=phrases["framing"],
-                extra=extra,
-            )
-            scenes.append({"caption": caption, "image": _data_url(mime, data)})
-        except Exception as exc:
-            scenes.append({"caption": caption, "error": str(exc)})
+    # Every page is drawn from the same reference, so they can run at once.
+    pages = await asyncio.gather(*(_render(reference[1], page) for page in pages_to_build()))
+
+    book_id = uuid.uuid4().hex
+    BOOKS[book_id] = Book(about=about, reference=reference, pages=list(pages))
+    while len(BOOKS) > MAX_BOOKS:
+        BOOKS.popitem(last=False)
+
+    return RedirectResponse(f"/book/{book_id}", status_code=303)
+
+
+@app.get("/book/{book_id}", response_class=HTMLResponse)
+def show_book(request: Request, book_id: str):
+    found = _get_book(book_id)
+    pages = []
+    for page, art in zip(pages_to_build(), found.pages):
+        entry = {"page": page, "error": art.get("error")}
+        if "data" in art:
+            entry["image"] = _data_url(art["mime"], art["data"])
+        pages.append(entry)
 
     return templates.TemplateResponse(
         request,
         "result.html",
         {
-            "cartoon_image": _data_url(cartoon_mime, cartoon_bytes),
-            "scenes": scenes,
-            "summary": summary,
-            "extra": extra,
+            "book_id": book_id,
+            "about": found.about,
+            "portrait": _data_url(*found.reference),
+            "pages": pages,
+            "complete": all("data" in art for art in found.pages),
+            "edit_max": EDIT_MAX,
         },
+    )
+
+
+@app.post("/book/{book_id}/page/{number}/redo")
+async def redo_page(book_id: str, number: int):
+    """Redraw one page from scratch, from the same reference image."""
+    found = _get_book(book_id)
+    _get_page(found, number)
+    found.pages[number - 1] = await _render(found.reference[1], pages_to_build()[number - 1])
+    return RedirectResponse(f"/book/{book_id}#page-{number}", status_code=303)
+
+
+@app.post("/book/{book_id}/page/{number}/edit")
+async def edit_page(book_id: str, number: int, instruction: str = Form(...)):
+    """Change one thing on a finished page, keeping the rest of it."""
+    found = _get_book(book_id)
+    art = _get_page(found, number)
+    instruction = instruction.strip()[:EDIT_MAX]
+    if "data" in art and instruction:
+        try:
+            mime, data = await asyncio.to_thread(
+                imagegen.edit_page, art["data"], found.reference[1], instruction
+            )
+            found.pages[number - 1] = {"mime": mime, "data": data}
+        except Exception as exc:
+            found.pages[number - 1] = {**art, "error": f"Edit failed: {exc}"}
+    return RedirectResponse(f"/book/{book_id}#page-{number}", status_code=303)
+
+
+@app.get("/book/{book_id}/pdf")
+def download_pdf(book_id: str):
+    found = _get_book(book_id)
+    if not all("data" in art for art in found.pages):
+        raise HTTPException(409, "Some pages are missing. Redo them before downloading.")
+
+    pdf = book.build_pdf(
+        [(page, art["data"]) for page, art in zip(pages_to_build(), found.pages)],
+        found.about,
+        found.reference[1],
+    )
+    return Response(
+        pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{PDF_FILENAME}"'},
     )

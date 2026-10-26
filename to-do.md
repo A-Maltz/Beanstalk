@@ -1,0 +1,56 @@
+# To do
+
+What still needs work in this build (3 of 20 pages: storyboard, prompts, PDF).
+
+## Image quality
+
+- **Bean count is wrong.** Page 3 test render drew 8 beans, not 5. Page 2 says
+  "exactly five" in the prompt but nothing checks it. Try the edit endpoint
+  ("leave exactly five beans") as an automatic second pass, or count them by eye
+  in the Playground across ~10 runs to see how often it fails.
+- **Page 3 staging ignores "upstairs".** The mother throws from a ground-floor
+  window, level with Jack in the doorway, and the beans float beside the wall
+  instead of visibly falling into the garden. The prompt needs a clearer
+  vertical composition (camera angle, "two-storey cottage").
+- **Identity drift is untested beyond one run.** Each page is drawn only from
+  the single reference image. I haven't yet run the same photo 5+ times to see
+  how often Jack's face changes between page 1 and page 3, especially at page
+  3's small size in the doorway, where the face has the fewest pixels.
+- **The mother and Milky-White can drift too.** They're held only by a fixed
+  text description in `story.py` (CAST), not by a reference image. If the
+  mother looks different on pages 1 and 3, generate a reference for her once
+  and pass it alongside Jack's.
+- **Text zones aren't guaranteed.** The prompt asks for a quiet lower third /
+  clear sky, but the model sometimes puts detail there. The PDF's outlined text
+  keeps it readable, but nothing checks the zone is actually empty.
+- **"Jack" with a girl's photo.** The story text uses "his", and the prompts
+  call the character Jack. Decide whether the name and pronouns should follow
+  the uploader.
+
+## Prompt development
+
+- Prompts still need more rounds in the Playground with real photos: different
+  ages, skin tones, glasses, long hair. So far they've been tested on one
+  placeholder reference.
+- Keep a log of each prompt version and what it fixed, so changes in `story.py`
+  aren't guesswork.
+
+## App
+
+- **Books are kept in memory only.** A Render restart or redeploy (and the free
+  plan's sleep) loses every book, so the PDF link stops working. Move images to
+  disk or object storage before scaling past a demo.
+- **Generation runs inside the request** (1 reference + 3 pages in parallel,
+  about 30-60 s). At 20 pages this needs a background job and a progress page,
+  and rate limits will start to matter.
+- **No retries.** A safety-filter block shows an error and a "Redraw page"
+  button; the user has to click it.
+- Edits are capped at 200 characters and there's no undo: an edit that makes
+  the page worse can only be fixed by redrawing the page.
+
+## Toward 20 pages
+
+- Page 4 (beanstalk at dawn) is already sketched in `story.py`. Raising
+  `BUILD_PAGES` builds it, but the page-3 garden and page-4 garden should
+  match. Consider passing page 3's image as a second reference for page 4.
+- PDF has no cover page or page numbers yet.

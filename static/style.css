@@ -381,7 +381,8 @@ legend,
     color: white;
 }
 
-textarea {
+textarea,
+.text-input {
     width: 100%;
     font: inherit;
     padding: 0.7rem 0.9rem;
@@ -390,7 +391,8 @@ textarea {
     resize: vertical;
 }
 
-textarea:focus {
+textarea:focus,
+.text-input:focus {
     outline: none;
     border-color: var(--green);
 }
@@ -496,28 +498,108 @@ textarea:focus {
 
 /* ---------- Result page ---------- */
 
-.chips {
+.download {
+    margin-top: 1rem;
+}
+
+.book {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+}
+
+.book-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    align-items: flex-start;
+}
+
+/* Preview of a book page: the story text is HTML over the art, the same
+   way the PDF draws it - the image model never draws it. */
+.book-page {
+    position: relative;
+    width: 100%;
+    border-radius: 12px;
+    overflow: hidden;
+}
+
+.book-page img {
+    display: block;
+    width: 100%;
+}
+
+.book-text {
+    position: absolute;
+    left: 11%;
+    right: 11%;
+    margin: 0;
+    text-align: center;
+    text-wrap: balance;
+    font-family: "Fredoka", system-ui, sans-serif;
+    font-weight: 600;
+    font-size: clamp(1.1rem, 3.2vw, 2rem);
+    line-height: 1.2;
+    color: var(--ink);
+    text-shadow: 0 0 3px #fffaee, 0 0 3px #fffaee, 0 0 6px #fffaee;
+}
+
+.book-text-top {
+    top: 6%;
+}
+
+.book-text-bottom {
+    bottom: 6%;
+}
+
+.book-text-dark {
+    color: #fffaee;
+    text-shadow: 0 0 3px var(--ink), 0 0 3px var(--ink), 0 0 6px var(--ink);
+}
+
+.page-tools {
     display: flex;
     flex-wrap: wrap;
-    justify-content: center;
-    gap: 0.4rem;
-    margin-top: 0.75rem;
+    gap: 0.5rem;
+    width: 100%;
 }
 
-.chip {
-    background: rgba(255, 255, 255, 0.85);
-    padding: 0.25rem 0.75rem;
-    border-radius: 999px;
-    font-size: 0.85rem;
-    font-weight: 700;
+.edit-form {
+    display: flex;
+    gap: 0.5rem;
+    flex: 1 1 320px;
+}
+
+.edit-form .text-input {
+    padding: 0.45rem 0.8rem;
+}
+
+.about-page {
+    display: grid;
+    grid-template-columns: 260px 1fr;
+    gap: 1.5rem;
+    align-items: center;
+    width: 100%;
+}
+
+.about-page img {
+    width: 100%;
+    border-radius: 16px;
+}
+
+.about-page h2 {
+    font-size: 2rem;
+    margin: 0 0 0.5rem;
+}
+
+.about-page p {
+    margin: 0.25rem 0;
+}
+
+.about-kicker {
+    font-family: "Fredoka", system-ui, sans-serif;
     color: var(--green-dark);
-    text-transform: capitalize;
-}
-
-.extra-note {
-    margin-top: 0.6rem !important;
-    font-style: italic;
-    font-size: 0.95rem !important;
+    font-size: 1.1rem;
 }
 
 .generated {
@@ -541,19 +623,6 @@ textarea:focus {
     border: 6px solid var(--green-soft);
 }
 
-.scene-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-    gap: 1.25rem;
-}
-
-.scene-card {
-    display: flex;
-    flex-direction: column;
-    gap: 0.6rem;
-    align-items: flex-start;
-}
-
 .scene-number {
     font-family: "Fredoka", system-ui, sans-serif;
     font-size: 0.85rem;
@@ -562,12 +631,6 @@ textarea:focus {
     background: var(--green-soft);
     padding: 0.15rem 0.7rem;
     border-radius: 999px;
-}
-
-.caption {
-    font-size: 1.1rem;
-    font-weight: 700;
-    margin: 0;
 }
 
 .scene-error {
@@ -603,7 +666,15 @@ textarea:focus {
         max-width: 200px;
     }
 
-    .scene-grid {
+    .about-page {
         grid-template-columns: 1fr;
+    }
+
+    .about-page img {
+        max-width: 220px;
+    }
+
+    .book-text {
+        font-size: 1.1rem;
     }
 }

@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Your Beanstalk Story</title>
+    <title>Jack and the Beanstalk</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet">
@@ -13,52 +13,102 @@
     <header class="hero hero-small">
         <div class="hero-inner">
             <span class="hero-badge">📖 Once upon a time...</span>
-            <h1>Your story is ready!</h1>
-            <div class="chips">
-                {% for chip in summary %}
-                <span class="chip">{{ chip }}</span>
-                {% endfor %}
+            <h1>Jack and the Beanstalk, starring {{ about.name }}</h1>
+            <div class="download">
+                {% if complete %}
+                <a class="btn btn-primary btn-big" href="/book/{{ book_id }}/pdf">⬇ Download the book (PDF)</a>
+                {% else %}
+                <p class="hint">A page didn't draw. Redo it below, then download the book.</p>
+                {% endif %}
             </div>
-            {% if extra %}
-            <p class="extra-note">“{{ extra }}”</p>
-            {% endif %}
         </div>
     </header>
 
     <main class="wide">
         <section class="card portrait-card">
-            <img src="{{ cartoon_image }}" alt="Your cartoon portrait" class="generated">
+            <img src="{{ portrait }}" alt="{{ about.name }} as Jack" class="generated">
             <div>
-                <h2>Meet the hero</h2>
-                <p class="hint">Here's your cartoon self, ready for adventure.</p>
-                <a class="btn btn-ghost" href="{{ cartoon_image }}" download="beanstalk-portrait">⬇ Download</a>
+                <h2>Meet Jack</h2>
+                <p class="hint">Every page is drawn from this one picture, so {{ about.name }} looks the same all the way through.</p>
             </div>
         </section>
 
-        <div class="scene-grid">
-            {% for scene in scenes %}
-            <section class="card scene-card">
-                <span class="scene-number">Scene {{ loop.index }}</span>
-                {% if scene.error %}
+        <div class="book">
+            {% for entry in pages %}
+            {% set page = entry.page %}
+            <section class="card book-card" id="page-{{ page.number }}">
+                <span class="scene-number">Page {{ page.number }}</span>
+
+                {% if entry.image %}
+                <div class="book-page">
+                    <img src="{{ entry.image }}" alt="Page {{ page.number }}: {{ page.text }}">
+                    <p class="book-text book-text-{{ page.text_zone }}{% if page.dark %} book-text-dark{% endif %}">{{ page.text }}</p>
+                </div>
+                {% endif %}
+
+                {% if entry.error %}
                 <div class="scene-error">
                     <span class="dropzone-icon">🥀</span>
-                    <p>This scene didn't grow this time.</p>
-                    <small>{{ scene.error }}</small>
+                    <p>This page didn't grow this time.</p>
+                    <small>{{ entry.error }}</small>
                 </div>
-                {% else %}
-                <img src="{{ scene.image }}" alt="{{ scene.caption }}" class="generated">
                 {% endif %}
-                <p class="caption">{{ scene.caption }}</p>
-                {% if not scene.error %}
-                <a class="btn btn-ghost btn-small" href="{{ scene.image }}" download="beanstalk-scene-{{ loop.index }}">⬇ Download</a>
-                {% endif %}
+
+                <div class="page-tools">
+                    {% if entry.image %}
+                    <form class="edit-form" action="/book/{{ book_id }}/page/{{ page.number }}/edit" method="post">
+                        <input class="text-input" type="text" name="instruction" maxlength="{{ edit_max }}" required
+                               placeholder="Change one thing, e.g. make the cow face the camera">
+                        <button class="btn btn-ghost btn-small" type="submit">✏️ Edit</button>
+                    </form>
+                    {% endif %}
+                    <form action="/book/{{ book_id }}/page/{{ page.number }}/redo" method="post">
+                        <button class="btn btn-ghost btn-small" type="submit">🔄 Redraw page</button>
+                    </form>
+                </div>
             </section>
             {% endfor %}
+
+            <section class="card book-card">
+                <span class="scene-number">Last page</span>
+                <div class="about-page">
+                    <img src="{{ portrait }}" alt="{{ about.name }}">
+                    <div>
+                        <p class="about-kicker">About Me</p>
+                        <h2>{{ about.name }}</h2>
+                        {% if about.age %}<p><strong>Age:</strong> {{ about.age }}</p>{% endif %}
+                        {% if about.favorites %}<p><strong>Favorite things:</strong> {{ about.favorites }}</p>{% endif %}
+                        {% if about.about %}<p>{{ about.about }}</p>{% endif %}
+                    </div>
+                </div>
+            </section>
         </div>
 
         <div class="again">
-            <a class="btn btn-primary btn-big" href="/">🌱 Make another story</a>
+            <a class="btn btn-ghost btn-big" href="/">🌱 Make another book</a>
         </div>
     </main>
+
+    <div id="loading" class="loading" hidden>
+        <div class="sprout" aria-hidden="true">🌱</div>
+        <p>Redrawing the page...</p>
+        <p class="loading-hint">This usually takes 10-20 seconds.</p>
+        <div class="progress"><div class="progress-bar"></div></div>
+    </div>
+
+    <script>
+        const loading = document.getElementById("loading");
+        document.querySelectorAll(".page-tools form").forEach((form) =>
+            form.addEventListener("submit", () => {
+                form.querySelector("button").disabled = true;
+                loading.hidden = false;
+            })
+        );
+        // Coming back via the Back button can restore the page mid-submit.
+        window.addEventListener("pageshow", () => {
+            loading.hidden = true;
+            document.querySelectorAll(".page-tools button").forEach((b) => { b.disabled = false; });
+        });
+    </script>
 </body>
 </html>

@@ -1,0 +1,146 @@
+"""
+The book, as data. Everything the image model sees about the story comes
+from here, so the wording stays identical from call to call.
+
+STYLE and the CAST descriptions are fixed strings: they are pasted verbatim
+into every prompt and must never be reworded mid-book, or the look drifts.
+
+To add a page (page 4, the beanstalk at dawn, is sketched below), append a
+Page and raise BUILD_PAGES. Nothing else needs to change.
+"""
+
+from dataclasses import dataclass
+
+STYLE = (
+    "Modern 3D animated feature - rounded forms, large expressive eyes, "
+    "soft rim light."
+)
+
+# Recurring characters, described the same way on every page they appear in.
+CAST = {
+    "mother": (
+        "Jack's mother: a kind, tired-looking woman in her thirties with a "
+        "family resemblance to Jack (similar skin tone and hair color), hair "
+        "tied back in a loose bun, wearing a patched sage-green dress and a "
+        "cream apron."
+    ),
+    "cow": (
+        "Milky-White: a thin, gentle white dairy cow with one brown patch "
+        "over her left eye and a frayed rope halter."
+    ),
+    "old_man": (
+        "the old man: a small, twinkly-eyed stranger with a long white beard, "
+        "a battered brown hat and a patched purple cloak."
+    ),
+}
+
+
+@dataclass(frozen=True)
+class Page:
+    number: int
+    text: str            # Drawn in the PDF layer, never by the image model.
+    scene: str           # What is happening and where.
+    cast: tuple[str, ...]  # Keys into CAST.
+    jack: str            # Jack's pose, view and expression on this page.
+    light: str           # Lighting and palette.
+    text_zone: str       # "top" or "bottom": where the text goes on the page.
+    text_zone_prompt: str  # How to keep that zone clear, in the model's words.
+    dark: bool = False   # Light text on dark art instead of dark on light.
+
+
+PAGES = [
+    Page(
+        number=1,
+        text="Jack and his mother had nothing left to sell but Milky-White.",
+        scene=(
+            "A bare, poor cottage kitchen: an open, empty cupboard, an empty "
+            "bowl on a worn wooden table. Jack stands facing his mother. "
+            "Through the open cottage door behind them, Milky-White is "
+            "visible standing in the yard."
+        ),
+        cast=("mother", "cow"),
+        jack=(
+            "Full face toward the viewer, front-lit so the face is clear and "
+            "evenly lit, eyes turned toward his mother, a worried expression."
+        ),
+        light=(
+            "Soft daylight from the doorway and a front fill light, warm "
+            "muted browns and creams."
+        ),
+        text_zone="bottom",
+        text_zone_prompt=(
+            "Keep the lower third of the image quiet: plain wooden floor "
+            "boards, no characters, objects or detail there."
+        ),
+    ),
+    Page(
+        number=2,
+        text="Five magic beans, said the old man. For one cow.",
+        scene=(
+            "A dirt road winding to market through green fields. The old man "
+            "holds out his open palm with exactly five shiny beans in it, "
+            "each a different color: red, blue, gold, purple and green. Jack "
+            "holds Milky-White's rope."
+        ),
+        cast=("old_man", "cow"),
+        jack=(
+            "Three-quarter view, looking down at the beans with curious, "
+            "wide eyes."
+        ),
+        light="Bright late-morning sun, fresh greens and warm earth tones.",
+        text_zone="top",
+        text_zone_prompt=(
+            "The top quarter of the image is open, clear pale-blue sky with "
+            "at most a few faint clouds: no birds, branches or detail there."
+        ),
+    ),
+    Page(
+        number=3,
+        text="Beans! she cried. And out the window they went.",
+        scene=(
+            "Outside the cottage at dusk. Jack's mother leans out of a lit "
+            "upstairs window, angrily throwing the five colored beans, which "
+            "scatter through the air into the garden below. Jack stands in "
+            "the cottage doorway, watching."
+        ),
+        cast=("mother",),
+        jack=(
+            "Small in the frame, standing in the lit doorway, watching the "
+            "beans fly, a sheepish, sad expression."
+        ),
+        light=(
+            "Dusk: a deep blue-violet sky, warm orange glow from the window "
+            "and doorway. A noticeably darker palette than daytime."
+        ),
+        text_zone="bottom",
+        text_zone_prompt=(
+            "The bottom quarter of the image is dark, shadowed grass with no "
+            "characters, beans or detail there."
+        ),
+        dark=True,
+    ),
+    # Not built yet. Kept here so the data model is proven to fit it.
+    Page(
+        number=4,
+        text="In the morning, a beanstalk had grown right up into the sky.",
+        scene=(
+            "The cottage garden at dawn. A gigantic beanstalk has grown from "
+            "where the beans landed, twisting up past the clouds. Jack stands "
+            "at its base, looking up."
+        ),
+        cast=(),
+        jack="Seen from behind and slightly to the side, head tipped back in awe.",
+        light="Dawn: pink and gold sky, long soft shadows, mist on the grass.",
+        text_zone="bottom",
+        text_zone_prompt=(
+            "Keep the bottom quarter quiet: misty grass with no detail."
+        ),
+    ),
+]
+
+# How many of PAGES the app actually generates.
+BUILD_PAGES = 3
+
+
+def pages_to_build() -> list[Page]:
+    return PAGES[:BUILD_PAGES]
