@@ -17,7 +17,7 @@ from fastapi.templating import Jinja2Templates
 
 import book
 import imagegen
-from story import DEFAULT_STYLE, STYLES, pages_to_build
+from story import COVER, DEFAULT_STYLE, STYLES, pages_to_build
 
 app = FastAPI()
 app.mount("/static", StaticFiles(directory="static"), name="static")
@@ -63,6 +63,10 @@ EDIT_MAX = 200
 
 PDF_FILENAME = "JackAndTheBeanstalk.pdf"
 
+# Seconds between starting each page's image call, so they don't all hit
+# Gemini's per-minute rate limit in the same instant.
+STAGGER_SECONDS = 1.0
+
 # Finished books live in memory, newest last, until they're pushed out.
 MAX_BOOKS = 10
 
@@ -73,8 +77,11 @@ class Book:
     style: str  # The style string, sent unchanged on every call for this book.
     photo: bytes  # The upload, upright and downscaled, kept for the face.
     reference: tuple[str, bytes]
-    # One entry per storyboard page: {"mime", "data"} or {"error"}.
-    pages: list[dict] = field(default_factory=list)
+    # art[0] is the cover, art[n] is page n. Each entry is {"mime", "data"},
+    # {"error"}, or both when an edit failed on a page that was fine.
+    art: list[dict] = field(default_factory=list)
+    # The built PDF, kept until a page changes so repeat downloads are instant.
+    pdf: bytes | None = None
 
 
 BOOKS: OrderedDict[str, Book] = OrderedDict()
@@ -108,10 +115,15 @@ def _get_book(book_id: str) -> Book:
     return found
 
 
-def _get_page(found: Book, number: int) -> dict:
-    if not 1 <= number <= len(found.pages):
+def _specs() -> list:
+    """What each art slot depicts: the cover, then the storyboard pages."""
+    return [COVER, *pages_to_build()]
+
+
+def _get_art(found: Book, number: int) -> dict:
+    if not 0 <= number < len(found.art):
         raise HTTPException(404, "No such page.")
-    return found.pages[number - 1]
+    return found.art[number]
 
 
 def _shrink_photo(photo_bytes: bytes) -> bytes:
@@ -120,7 +132,8 @@ def _shrink_photo(photo_bytes: bytes) -> bytes:
     return out.getvalue()
 
 
-async def _render(found: Book, page) -> dict:
+async def _render(found: Book, page, delay: float = 0) -> dict:
+    await asyncio.sleep(delay)
     try:
         mime, data = await asyncio.to_thread(
             imagegen.render_page, found.reference[1], found.photo, page, found.style
@@ -174,8 +187,11 @@ async def generate(
         )
 
     found = Book(about=about, style=style_text, photo=photo_bytes, reference=reference)
-    # Every page is drawn from the same reference, so they can run at once.
-    found.pages = list(await asyncio.gather(*(_render(found, page) for page in pages_to_build())))
+    # The cover and every page are drawn from the same reference, so they
+    # can run side by side, started a moment apart.
+    found.art = list(await asyncio.gather(*(
+        _render(found, spec, delay=i * STAGGER_SECONDS) for i, spec in enumerate(_specs())
+    )))
 
     book_id = uuid.uuid4().hex
     BOOKS[book_id] = found
@@ -188,12 +204,12 @@ async def generate(
 @app.get("/book/{book_id}", response_class=HTMLResponse)
 def show_book(request: Request, book_id: str):
     found = _get_book(book_id)
-    pages = []
-    for page, art in zip(pages_to_build(), found.pages):
-        entry = {"page": page, "error": art.get("error")}
+    entries = []
+    for spec, art in zip(_specs(), found.art):
+        entry = {"page": spec, "error": art.get("error")}
         if "data" in art:
             entry["image"] = _data_url(art["mime"], art["data"])
-        pages.append(entry)
+        entries.append(entry)
 
     return templates.TemplateResponse(
         request,
@@ -202,27 +218,30 @@ def show_book(request: Request, book_id: str):
             "book_id": book_id,
             "about": found.about,
             "portrait": _data_url(*found.reference),
-            "pages": pages,
-            "complete": all("data" in art for art in found.pages),
+            "cover": entries[0],
+            "pages": entries[1:],
+            "complete": all("data" in art for art in found.art),
             "edit_max": EDIT_MAX,
+            "pdf_filename": PDF_FILENAME,
         },
     )
 
 
 @app.post("/book/{book_id}/page/{number}/redo")
 async def redo_page(book_id: str, number: int):
-    """Redraw one page from scratch, from the same reference image."""
+    """Redraw one page (0 = the cover) from scratch, from the same reference."""
     found = _get_book(book_id)
-    _get_page(found, number)
-    found.pages[number - 1] = await _render(found, pages_to_build()[number - 1])
+    _get_art(found, number)
+    found.art[number] = await _render(found, _specs()[number])
+    found.pdf = None
     return RedirectResponse(f"/book/{book_id}#page-{number}", status_code=303)
 
 
 @app.post("/book/{book_id}/page/{number}/edit")
 async def edit_page(book_id: str, number: int, instruction: str = Form(...)):
-    """Change one thing on a finished page, keeping the rest of it."""
+    """Change one thing on a finished page (0 = the cover), keeping the rest."""
     found = _get_book(book_id)
-    art = _get_page(found, number)
+    art = _get_art(found, number)
     instruction = instruction.strip()[:EDIT_MAX]
     if "data" in art and instruction:
         try:
@@ -234,25 +253,29 @@ async def edit_page(book_id: str, number: int, instruction: str = Form(...)):
                 found.style,
                 instruction,
             )
-            found.pages[number - 1] = {"mime": mime, "data": data}
+            found.art[number] = {"mime": mime, "data": data}
+            found.pdf = None
         except Exception as exc:
-            found.pages[number - 1] = {**art, "error": f"Edit failed: {exc}"}
+            found.art[number] = {**art, "error": f"Edit failed: {exc}"}
     return RedirectResponse(f"/book/{book_id}#page-{number}", status_code=303)
 
 
 @app.get("/book/{book_id}/pdf")
 def download_pdf(book_id: str):
     found = _get_book(book_id)
-    if not all("data" in art for art in found.pages):
+    if not all("data" in art for art in found.art):
         raise HTTPException(409, "Some pages are missing. Redo them before downloading.")
 
-    pdf = book.build_pdf(
-        [(page, art["data"]) for page, art in zip(pages_to_build(), found.pages)],
-        found.about,
-        found.reference[1],
-    )
+    if found.pdf is None:
+        cover, *pages = found.art
+        found.pdf = book.build_pdf(
+            cover["data"],
+            [(spec, art["data"]) for spec, art in zip(pages_to_build(), pages)],
+            found.about,
+            found.reference[1],
+        )
     return Response(
-        pdf,
+        found.pdf,
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{PDF_FILENAME}"'},
     )

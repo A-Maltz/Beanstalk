@@ -13,14 +13,17 @@ Wraps the three kinds of calls this app makes to Gemini 2.5 Flash Image:
 The model never draws the story text: every prompt asks for no lettering,
 and the PDF layer adds the text afterwards.
 
-Each function makes exactly one API call. No retries, no loops.
+Each function makes one API call, retried only when Gemini says it is rate
+limited or temporarily unavailable. Safety blocks are never retried: the same
+prompt would just be blocked again.
 """
 
 import os
+import time
 from io import BytesIO
 
 from google import genai
-from google.genai import types
+from google.genai import errors, types
 from PIL import Image, ImageOps
 
 from story import CAST, Page
@@ -53,6 +56,11 @@ NO_TEXT = (
     "speech bubbles or watermarks anywhere in the image."
 )
 
+# Rate limited / server busy: worth waiting and trying again.
+RETRYABLE_CODES = {429, 500, 503, 504}
+ATTEMPTS = 3
+RETRY_WAIT_SECONDS = 4  # Doubled after each failed attempt.
+
 _client: genai.Client | None = None
 
 
@@ -78,16 +86,33 @@ def _call_model(
     prompt: str, *images: Image.Image, aspect_ratio: str = ASPECT_RATIO
 ) -> tuple[str, bytes]:
     """Send one prompt + reference images, return (mime_type, image_bytes)."""
-    response = _get_client().models.generate_content(
-        model=MODEL,
-        contents=[prompt, *images],
-        config=types.GenerateContentConfig(
-            response_modalities=["IMAGE"],
-            image_config=types.ImageConfig(aspect_ratio=aspect_ratio),
-        ),
-    )
+    wait = RETRY_WAIT_SECONDS
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            response = _get_client().models.generate_content(
+                model=MODEL,
+                contents=[prompt, *images],
+                config=types.GenerateContentConfig(
+                    response_modalities=["IMAGE"],
+                    image_config=types.ImageConfig(aspect_ratio=aspect_ratio),
+                ),
+            )
+            break
+        except errors.APIError as exc:
+            if exc.code not in RETRYABLE_CODES:
+                raise
+            if attempt == ATTEMPTS:
+                raise RuntimeError(
+                    "Gemini is busy right now (rate limit or server overload, "
+                    f"code {exc.code}). Wait a minute, then press Redraw."
+                ) from exc
+            time.sleep(wait)
+            wait *= 2
 
-    for part in response.candidates[0].content.parts:
+    # A blocked request can come back with no candidates or no content at all.
+    candidate = response.candidates[0] if response.candidates else None
+    parts = candidate.content.parts if candidate and candidate.content else None
+    for part in parts or []:
         if part.inline_data is not None:
             return part.inline_data.mime_type, part.inline_data.data
 
@@ -125,8 +150,9 @@ def render_page(
 
     cast = "\n".join(f"- {CAST[key]}" for key in page.cast)
     cast_text = f"Other characters:\n{cast}\n" if cast else ""
+    where = "the front cover" if page.number == 0 else f"page {page.number}"
     prompt = (
-        f"Full-bleed illustration for page {page.number} of a children's "
+        f"Full-bleed illustration for {where} of a children's "
         "picture book of Jack and the Beanstalk.\n"
         f"Art style: {style}\n"
         "Jack: the child shown in both images. The first image is the "

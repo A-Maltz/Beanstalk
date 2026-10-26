@@ -55,8 +55,10 @@ What still needs work in this build (3 of 20 pages: storyboard, prompts, PDF).
 - **Generation runs inside the request** (1 reference + 3 pages in parallel,
   about 30-60 s). At 20 pages this needs a background job and a progress page,
   and rate limits will start to matter.
-- **No retries.** A safety-filter block shows an error and a "Redraw page"
-  button; the user has to click it.
+- **Retries are basic.** Rate-limit and server-busy errors are retried up to
+  3 times (waiting 4 s, then 8 s), and calls start 1 s apart. That hasn't been
+  tested against a real rate limit; on the free tier a busy minute may still
+  outlast the retries. Safety blocks still need a manual "Redraw page".
 - Edits are capped at 200 characters and there's no undo: an edit that makes
   the page worse can only be fixed by redrawing the page.
 
@@ -65,4 +67,11 @@ What still needs work in this build (3 of 20 pages: storyboard, prompts, PDF).
 - Page 4 (beanstalk at dawn) is already sketched in `story.py`. Raising
   `BUILD_PAGES` builds it, but the page-3 garden and page-4 garden should
   match. Consider passing page 3's image as a second reference for page 4.
-- PDF has no cover page or page numbers yet.
+- PDF has no page numbers yet.
+- **The PDF is built in memory on request.** It's now JPEG-compressed (the
+  earlier real downloads were 9-10 MB) and cached until a page changes, but the
+  first download on Render's free plan still waits on a slow CPU.
+- **The cover adds a 5th image call** (reference + cover + 3 pages), which
+  makes rate-limit failures more likely. The cover
+  prompt also hasn't been run for real yet: check that the sky stays clear
+  for the title and the beanstalk doesn't cover it.

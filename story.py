@@ -160,6 +160,34 @@ PAGES = [
     ),
 ]
 
+# The front cover. Its art is generated like a page (number 0); the title
+# and the child's name are drawn on top of it by the PDF layer and the page.
+TITLE = "Jack and the Beanstalk"
+
+COVER = Page(
+    number=0,
+    text=TITLE,
+    scene=(
+        "The front cover of the book. Jack stands in a cottage garden at the "
+        "foot of an enormous, twisting green beanstalk with huge leaves, "
+        "which rises up the right side of the picture and disappears into "
+        "the clouds. Milky-White peeks out from behind the garden fence."
+    ),
+    cast=("cow",),
+    jack=(
+        "Facing the viewer in three-quarter view, standing confidently with "
+        "one hand on the beanstalk, a bright, adventurous smile. Large enough "
+        "in the frame that the face is clear."
+    ),
+    light="Golden morning light, rich saturated greens and a warm blue sky.",
+    text_zone="top",
+    text_zone_prompt=(
+        "The top third of the image, left of the beanstalk and across the "
+        "center, is open, softly clouded sky with no leaves, birds or detail: "
+        "the book's title goes there."
+    ),
+)
+
 # How many of PAGES the app actually generates.
 BUILD_PAGES = 3
 

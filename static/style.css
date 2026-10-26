@@ -450,7 +450,7 @@ textarea:focus,
     align-items: center;
     justify-content: center;
     gap: 0.4rem;
-    background: rgba(240, 249, 232, 0.97);
+    background: #f0f9e8;
     text-align: center;
     padding: 1rem;
 }
@@ -507,6 +507,23 @@ textarea:focus,
 
 @keyframes fill {
     to { width: 95%; }
+}
+
+/* A bar the script drives with real progress instead of a timed guess. */
+.progress-bar.progress-manual {
+    animation: none;
+    transition: width 0.2s ease;
+}
+
+/* Before any progress is known: a short bar sliding back and forth. */
+.progress-bar.progress-manual.is-waiting {
+    width: 35%;
+    animation: waiting 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes waiting {
+    from { transform: translateX(-10%); }
+    to { transform: translateX(195%); }
 }
 
 /* ---------- Result page: the book ---------- */
@@ -674,6 +691,37 @@ img {
     box-shadow: 0 1cqw 3cqw rgba(40, 30, 10, 0.18);
 }
 
+/* Title over the generated cover art, in the sky the prompt keeps clear. */
+.cover-overlay {
+    position: absolute;
+    top: 6%;
+    left: 8%;
+    right: 8%;
+    text-align: center;
+    font-family: "Fredoka", system-ui, sans-serif;
+    /* A crisp outline drawn behind the letters, like the PDF's, so the
+       title reads on light or dark art. */
+    -webkit-text-stroke: 1.1cqw #fffaee;
+    paint-order: stroke fill;
+}
+
+.cover-overlay-title {
+    margin: 0;
+    font-size: 7.5cqw;
+    font-weight: 600;
+    line-height: 1.05;
+    text-wrap: balance;
+    color: var(--ink);
+}
+
+.cover-overlay-star {
+    -webkit-text-stroke-width: 0.8cqw;
+    margin: 0.8cqw 0 0;
+    font-size: 3.8cqw;
+    font-weight: 600;
+    color: var(--green-dark);
+}
+
 .sheet-cover {
     background:
         radial-gradient(circle at 88% 14%, var(--sun) 0 4cqw, transparent 4.3cqw),
@@ -787,8 +835,13 @@ img {
 
 .edit-form {
     display: flex;
+    flex-direction: row; /* the form page's form rule stacks vertically */
     gap: 0.5rem;
     flex: 1 1 320px;
+}
+
+.edit-form .btn {
+    flex: none;
 }
 
 .edit-form .text-input {

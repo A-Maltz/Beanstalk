@@ -16,7 +16,7 @@
             <h1>Jack and the Beanstalk, starring {{ about.name }}</h1>
             <div class="download">
                 {% if complete %}
-                <a class="btn btn-primary btn-big" href="/book/{{ book_id }}/pdf" download>⬇ Download the book (PDF)</a>
+                <a class="btn btn-primary btn-big" id="download-pdf" href="/book/{{ book_id }}/pdf" download="{{ pdf_filename }}">⬇ Download the book (PDF)</a>
                 {% else %}
                 <button class="btn btn-primary btn-big" type="button" disabled>⬇ Download the book (PDF)</button>
                 <p class="download-note">A page didn't draw. Turn to it and press Redraw page, then download.</p>
@@ -29,8 +29,18 @@
         <div class="reader">
             <div class="book">
                 <div class="book-stage" id="stage">
-                    <!-- Sheet 0: cover -->
-                    <section class="sheet sheet-cover is-active" data-label="Cover">
+                    <!-- Sheet 0: cover. Generated art with the title as HTML on
+                         top; if the art failed, a plain designed cover instead. -->
+                    {% if cover.image %}
+                    <section class="sheet is-active" data-label="Cover" data-page="0">
+                        <img class="sheet-art" src="{{ cover.image }}" alt="Cover: {{ about.name }} as Jack at the foot of the beanstalk">
+                        <div class="cover-overlay">
+                            <h2 class="cover-overlay-title">{{ cover.page.text }}</h2>
+                            <p class="cover-overlay-star">starring {{ about.name }}</p>
+                        </div>
+                    </section>
+                    {% else %}
+                    <section class="sheet sheet-cover is-active" data-label="Cover" data-page="0">
                         <div class="sheet-split">
                             <img class="sheet-portrait" src="{{ portrait }}" alt="{{ about.name }} as Jack">
                             <div>
@@ -40,6 +50,7 @@
                             </div>
                         </div>
                     </section>
+                    {% endif %}
 
                     <!-- Sheets 1..n: story pages -->
                     {% for entry in pages %}
@@ -80,11 +91,12 @@
                 <button type="button" class="btn btn-primary" id="next" aria-label="Next page">Next ▶</button>
             </nav>
 
-            <!-- Tools for the story page that's open; the script shows one set. -->
-            {% for entry in pages %}
+            <!-- Tools for the cover or story page that's open; the script
+                 shows one set. -->
+            {% for entry in [cover] + pages %}
             {% set page = entry.page %}
             <section class="card page-tools" data-tools="{{ page.number }}" hidden>
-                <p class="page-tools-label">Not quite right? Fix page {{ page.number }}:</p>
+                <p class="page-tools-label">Not quite right? Fix {% if page.number == 0 %}the cover{% else %}page {{ page.number }}{% endif %}:</p>
                 {% if entry.image %}
                 <form class="edit-form" action="/book/{{ book_id }}/page/{{ page.number }}/edit" method="post">
                     <input class="text-input" type="text" name="instruction" maxlength="{{ edit_max }}" required
@@ -93,9 +105,9 @@
                 </form>
                 {% endif %}
                 <form action="/book/{{ book_id }}/page/{{ page.number }}/redo" method="post">
-                    <button class="btn btn-ghost btn-small" type="submit">🔄 Redraw page</button>
+                    <button class="btn btn-ghost btn-small" type="submit">🔄 Redraw {% if page.number == 0 %}cover{% else %}page{% endif %}</button>
                 </form>
-                {% if entry.image and entry.error %}
+                {% if entry.error and (entry.image or page.number == 0) %}
                 <p class="field-error">{{ entry.error }}</p>
                 {% endif %}
             </section>
@@ -112,6 +124,17 @@
         <p>Redrawing the page...</p>
         <p class="loading-hint">This usually takes 10-20 seconds.</p>
         <div class="progress"><div class="progress-bar"></div></div>
+    </div>
+
+    <!-- Shown while the PDF is built and downloaded. -->
+    <div id="pdf-loading" class="loading" hidden>
+        <div class="sprout" aria-hidden="true">📖</div>
+        <p id="pdf-message">Binding your book...</p>
+        <p class="loading-hint" id="pdf-hint">Putting the pages together.</p>
+        <div class="progress" role="progressbar" aria-labelledby="pdf-message" aria-valuemin="0" aria-valuemax="100">
+            <div class="progress-bar progress-manual is-waiting" id="pdf-bar"></div>
+        </div>
+        <button type="button" class="btn btn-ghost" id="pdf-close" hidden>Close</button>
     </div>
 
     <script>
@@ -186,6 +209,72 @@
                 loading.hidden = false;
             })
         );
+        // PDF download with a progress bar. Without JS the link still works.
+        const downloadLink = document.getElementById("download-pdf");
+        const pdfLoading = document.getElementById("pdf-loading");
+        const pdfMessage = document.getElementById("pdf-message");
+        const pdfHint = document.getElementById("pdf-hint");
+        const pdfBar = document.getElementById("pdf-bar");
+        const pdfClose = document.getElementById("pdf-close");
+        pdfClose.addEventListener("click", () => { pdfLoading.hidden = true; });
+
+        function setProgress(fraction) {
+            const percent = Math.round(fraction * 100);
+            pdfBar.classList.remove("is-waiting");
+            pdfBar.style.width = percent + "%";
+            pdfBar.parentElement.setAttribute("aria-valuenow", percent);
+        }
+
+        downloadLink?.addEventListener("click", async (e) => {
+            e.preventDefault();
+            pdfLoading.hidden = false;
+            pdfClose.hidden = true;
+            pdfMessage.textContent = "Binding your book...";
+            pdfHint.textContent = "Putting the pages together.";
+            pdfBar.classList.add("is-waiting");
+            pdfBar.style.width = "";
+
+            try {
+                const response = await fetch(downloadLink.href);
+                if (!response.ok) throw new Error((await response.json()).detail || response.statusText);
+
+                // The server has built the book; now the file itself arrives.
+                const total = Number(response.headers.get("Content-Length")) || 0;
+                pdfMessage.textContent = "Downloading...";
+                const reader = response.body.getReader();
+                const chunks = [];
+                let received = 0;
+                for (;;) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    chunks.push(value);
+                    received += value.length;
+                    if (total) {
+                        setProgress(received / total);
+                        pdfHint.textContent = `${Math.round(received / total * 100)}% of ${(total / 1e6).toFixed(1)} MB`;
+                    }
+                }
+                setProgress(1);
+                pdfMessage.textContent = "Done! Your book is saved.";
+                pdfHint.textContent = downloadLink.getAttribute("download");
+
+                const url = URL.createObjectURL(new Blob(chunks, { type: "application/pdf" }));
+                const save = document.createElement("a");
+                save.href = url;
+                save.download = downloadLink.getAttribute("download");
+                document.body.append(save);
+                save.click();
+                save.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 10000);
+                setTimeout(() => { pdfLoading.hidden = true; }, 1200);
+            } catch (err) {
+                pdfMessage.textContent = "The book couldn't be downloaded.";
+                pdfHint.textContent = err.message;
+                pdfBar.classList.remove("is-waiting");
+                pdfClose.hidden = false;
+            }
+        });
+
         // Coming back via the Back button can restore the page mid-submit.
         window.addEventListener("pageshow", () => {
             loading.hidden = true;

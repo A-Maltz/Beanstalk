@@ -4,7 +4,8 @@ Lays the generated art out as a PDF picture book.
 The story text is drawn here, in a real font, on top of the art - never by
 the image model, which garbles lettering. Each page's art is drawn
 full-bleed (scaled to cover the page, cropped if the aspect ratio differs).
-The last page is About Me, built from the uploader's form answers.
+The first page is the cover (generated art plus the title drawn here) and
+the last page is About Me, built from the uploader's form answers.
 """
 
 from io import BytesIO
@@ -18,7 +19,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 
-from story import Page
+from story import TITLE, Page
 
 FONT = "Fredoka"
 pdfmetrics.registerFont(TTFont(FONT, str(Path(__file__).parent / "static/fonts/Fredoka-SemiBold.ttf")))
@@ -37,7 +38,12 @@ STORY_LEADING = STORY_SIZE * 1.2
 
 
 def _image(data: bytes) -> ImageReader:
-    return ImageReader(Image.open(BytesIO(data)).convert("RGB"))
+    # Re-encoded as JPEG, which reportlab copies into the PDF as-is: a
+    # smaller file and a faster build than compressing raw pixels.
+    jpeg = BytesIO()
+    Image.open(BytesIO(data)).convert("RGB").save(jpeg, "JPEG", quality=92)
+    jpeg.seek(0)
+    return ImageReader(jpeg)
 
 
 def _draw_cover(c: canvas.Canvas, img: ImageReader, x, y, w, h):
@@ -50,6 +56,21 @@ def _draw_cover(c: canvas.Canvas, img: ImageReader, x, y, w, h):
     clip.rect(x, y, w, h)
     c.clipPath(clip, stroke=0, fill=0)
     c.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh)
+    c.restoreState()
+
+
+def _draw_contain(c: canvas.Canvas, img: ImageReader, x, y, w, h, radius=0):
+    """Draw img as large as fits inside the box (x, y, w, h), uncropped and
+    centered, with optionally rounded corners."""
+    iw, ih = img.getSize()
+    scale = min(w / iw, h / ih)
+    dw, dh = iw * scale, ih * scale
+    dx, dy = x + (w - dw) / 2, y + (h - dh) / 2
+    c.saveState()
+    clip = c.beginPath()
+    clip.roundRect(dx, dy, dw, dh, radius)
+    c.clipPath(clip, stroke=0, fill=0)
+    c.drawImage(img, dx, dy, dw, dh)
     c.restoreState()
 
 
@@ -66,23 +87,26 @@ def _balanced_lines(text: str, size: float, max_width: float) -> list[str]:
     return simpleSplit(text, FONT, size, width)
 
 
-def _outlined_lines(c: canvas.Canvas, lines, center_x, top_y, fill, outline):
+def _outlined_lines(
+    c: canvas.Canvas, lines, center_x, top_y, fill, outline, size=STORY_SIZE
+):
     """Centered text with a thick outline behind it so it reads on any art."""
+    leading = size * 1.2
     for render_mode, color in ((1, outline), (0, fill)):
         c.saveState()
         c.setLineJoin(1)
-        c.setLineWidth(STORY_SIZE * 0.24)
+        c.setLineWidth(size * 0.24)
         c.setStrokeColor(color)
         c.setFillColor(color)
         y = top_y
         for line in lines:
             text = c.beginText()
-            text.setFont(FONT, STORY_SIZE)
+            text.setFont(FONT, size)
             text.setTextRenderMode(render_mode)
-            text.setTextOrigin(center_x - c.stringWidth(line, FONT, STORY_SIZE) / 2, y)
+            text.setTextOrigin(center_x - c.stringWidth(line, FONT, size) / 2, y)
             text.textLine(line)
             c.drawText(text)
-            y -= STORY_LEADING
+            y -= leading
         c.restoreState()
 
 
@@ -100,18 +124,27 @@ def _story_page(c: canvas.Canvas, page: Page, art: bytes):
     _outlined_lines(c, lines, PAGE_W / 2, top_y, fill, outline)
 
 
+def _cover_page(c: canvas.Canvas, art: bytes, name: str):
+    _draw_cover(c, _image(art), 0, 0, PAGE_W, PAGE_H)
+
+    title_size, star_size = 64, 34
+    title = _balanced_lines(TITLE, title_size, PAGE_W * 0.8)
+    top_y = PAGE_H - MARGIN - title_size
+    _outlined_lines(c, title, PAGE_W / 2, top_y, INK, CREAM, size=title_size)
+
+    star_y = top_y - title_size * 1.2 * len(title) - star_size * 0.3
+    star = _balanced_lines(f"starring {name}", star_size, PAGE_W * 0.8)
+    _outlined_lines(c, star, PAGE_W / 2, star_y, GREEN, CREAM, size=star_size)
+
+
 def _about_page(c: canvas.Canvas, about: dict, portrait: bytes):
     c.setFillColor(CREAM)
     c.rect(0, 0, PAGE_W, PAGE_H, stroke=0, fill=1)
 
-    # Portrait on the left, in a rounded frame.
+    # Portrait on the left, whole (it's a full-body image - cropping it to
+    # fill the box would cut off arms or feet).
     frame_w, frame_h = PAGE_W * 0.38, PAGE_H - 2 * MARGIN
-    c.saveState()
-    clip = c.beginPath()
-    clip.roundRect(MARGIN, MARGIN, frame_w, frame_h, 24)
-    c.clipPath(clip, stroke=0, fill=0)
-    _draw_cover(c, _image(portrait), MARGIN, MARGIN, frame_w, frame_h)
-    c.restoreState()
+    _draw_contain(c, _image(portrait), MARGIN, MARGIN, frame_w, frame_h, radius=24)
 
     x = MARGIN * 2 + frame_w
     width = PAGE_W - x - MARGIN
@@ -149,11 +182,16 @@ def _about_page(c: canvas.Canvas, about: dict, portrait: bytes):
         y -= 18
 
 
-def build_pdf(pages: list[tuple[Page, bytes]], about: dict, portrait: bytes) -> bytes:
-    """pages: (storyboard page, art bytes) in reading order."""
+def build_pdf(
+    cover: bytes, pages: list[tuple[Page, bytes]], about: dict, portrait: bytes
+) -> bytes:
+    """cover: cover art bytes. pages: (storyboard page, art bytes) in order."""
     out = BytesIO()
     c = canvas.Canvas(out, pagesize=(PAGE_W, PAGE_H))
-    c.setTitle(f"Jack and the Beanstalk, starring {about['name']}")
+    c.setTitle(f"{TITLE}, starring {about['name']}")
+
+    _cover_page(c, cover, about["name"])
+    c.showPage()
 
     for page, art in pages:
         _story_page(c, page, art)
