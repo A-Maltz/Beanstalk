@@ -41,6 +41,13 @@ IDENTITY = (
     "generic cartoon face, and do not beautify, slim, or change their age."
 )
 
+# Spelled out because the style's "large expressive eyes" and any talk of
+# showing the face clearly can tip the model into a big-head caricature.
+PROPORTIONS = (
+    "Use natural, true-to-life body proportions for their age, with a "
+    "normal-sized head in proportion to the body."
+)
+
 NO_TEXT = (
     "Do not draw any text, letters, words, numbers, captions, signs, logos, "
     "speech bubbles or watermarks anywhere in the image."
@@ -102,10 +109,10 @@ def make_reference(
         f"Art style: {style}\n"
         f"Identity: {IDENTITY}\n"
         f"Clothes: {outfit}{accessory_text}.\n"
-        "Pose: full body, standing, facing the viewer, arms relaxed, a "
-        "friendly natural smile, evenly front-lit, on a plain light-gray "
-        "background. Frame it tightly so the head is large and the face is "
-        f"sharp and detailed.\n{NO_TEXT}"
+        "Pose: full body from head to feet, standing, facing the viewer, arms "
+        "relaxed, a friendly natural smile, evenly front-lit, on a plain "
+        f"light-gray background. {PROPORTIONS} Render the face crisply, in "
+        f"high detail.\n{NO_TEXT}"
     )
     return _call_model(prompt, photo, aspect_ratio="3:4")
 
@@ -126,7 +133,7 @@ def render_page(
         "character reference: match its art style, hair and exactly the same "
         "clothes - do not redesign the character or change the outfit. The "
         "second image is a real photo of the same child: use it for the "
-        f"face. {IDENTITY}\n"
+        f"face. {IDENTITY} {PROPORTIONS}\n"
         f"{cast_text}"
         f"Scene: {page.scene}\n"
         f"Jack on this page: {page.jack}\n"

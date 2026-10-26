@@ -42,6 +42,10 @@ What still needs work in this build (3 of 20 pages: storyboard, prompts, PDF).
   placeholder reference.
 - Keep a log of each prompt version and what it fixed, so changes in `story.py`
   aren't guesswork.
+  Example of why: asking for the reference to be "framed tightly so the head
+  is large" (to get more face detail) made the model draw an oversized head,
+  and every page copied it. Replaced with an explicit "natural proportions,
+  normal-sized head" line; needs re-testing with a real photo.
 
 ## App
 
