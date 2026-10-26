@@ -7,7 +7,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css">
+    <link rel="stylesheet" href="/static/style.css?v={{ static_version }}">
 </head>
 <body>
     <header class="hero hero-small">
@@ -18,70 +18,87 @@
                 {% if complete %}
                 <a class="btn btn-primary btn-big" href="/book/{{ book_id }}/pdf">⬇ Download the book (PDF)</a>
                 {% else %}
-                <p class="hint">A page didn't draw. Redo it below, then download the book.</p>
+                <p class="hint">A page didn't draw. Turn to it and redraw it, then download the book.</p>
                 {% endif %}
             </div>
         </div>
     </header>
 
     <main class="wide">
-        <section class="card portrait-card">
-            <img src="{{ portrait }}" alt="{{ about.name }} as Jack" class="generated">
-            <div>
-                <h2>Meet Jack</h2>
-                <p class="hint">Every page is drawn from this one picture, so {{ about.name }} looks the same all the way through.</p>
-            </div>
-        </section>
+        <div class="reader">
+            <div class="book">
+                <div class="book-stage" id="stage">
+                    <!-- Sheet 0: cover -->
+                    <section class="sheet sheet-cover is-active" data-label="Cover">
+                        <div class="sheet-split">
+                            <img class="sheet-portrait" src="{{ portrait }}" alt="{{ about.name }} as Jack">
+                            <div>
+                                <p class="cover-kicker">A picture book</p>
+                                <h2 class="cover-title">Jack and the Beanstalk</h2>
+                                <p class="cover-star">starring <strong>{{ about.name }}</strong></p>
+                            </div>
+                        </div>
+                    </section>
 
-        <div class="book">
+                    <!-- Sheets 1..n: story pages -->
+                    {% for entry in pages %}
+                    {% set page = entry.page %}
+                    <section class="sheet" data-label="Page {{ page.number }}" data-page="{{ page.number }}">
+                        {% if entry.image %}
+                        <img class="sheet-art" src="{{ entry.image }}" alt="Page {{ page.number }}: {{ page.text }}">
+                        <p class="book-text book-text-{{ page.text_zone }}{% if page.dark %} book-text-dark{% endif %}">{{ page.text }}</p>
+                        {% else %}
+                        <div class="sheet-error">
+                            <span class="dropzone-icon">🥀</span>
+                            <p>This page didn't grow this time.</p>
+                            <small>{{ entry.error }}</small>
+                        </div>
+                        {% endif %}
+                    </section>
+                    {% endfor %}
+
+                    <!-- Last sheet: About Me -->
+                    <section class="sheet" data-label="About Me">
+                        <div class="sheet-split sheet-about">
+                            <img class="sheet-portrait" src="{{ portrait }}" alt="{{ about.name }}">
+                            <div>
+                                <p class="about-kicker">About Me</p>
+                                <h2>{{ about.name }}</h2>
+                                {% if about.age %}<p class="about-field"><span>Age</span>{{ about.age }}</p>{% endif %}
+                                {% if about.favorites %}<p class="about-field"><span>Favorite things</span>{{ about.favorites }}</p>{% endif %}
+                                {% if about.about %}<p class="about-field"><span>All about me</span>{{ about.about }}</p>{% endif %}
+                            </div>
+                        </div>
+                    </section>
+                </div>
+            </div>
+
+            <nav class="book-nav" aria-label="Turn pages">
+                <button type="button" class="btn btn-ghost" id="prev" aria-label="Previous page">◀ Back</button>
+                <span class="page-count" id="page-count" aria-live="polite">Cover</span>
+                <button type="button" class="btn btn-primary" id="next" aria-label="Next page">Next ▶</button>
+            </nav>
+
+            <!-- Tools for the story page that's open; the script shows one set. -->
             {% for entry in pages %}
             {% set page = entry.page %}
-            <section class="card book-card" id="page-{{ page.number }}">
-                <span class="scene-number">Page {{ page.number }}</span>
-
+            <section class="card page-tools" data-tools="{{ page.number }}" hidden>
+                <p class="page-tools-label">Not quite right? Fix page {{ page.number }}:</p>
                 {% if entry.image %}
-                <div class="book-page">
-                    <img src="{{ entry.image }}" alt="Page {{ page.number }}: {{ page.text }}">
-                    <p class="book-text book-text-{{ page.text_zone }}{% if page.dark %} book-text-dark{% endif %}">{{ page.text }}</p>
-                </div>
+                <form class="edit-form" action="/book/{{ book_id }}/page/{{ page.number }}/edit" method="post">
+                    <input class="text-input" type="text" name="instruction" maxlength="{{ edit_max }}" required
+                           placeholder="Change one thing, e.g. make the cow face the camera">
+                    <button class="btn btn-ghost btn-small" type="submit">✏️ Edit</button>
+                </form>
                 {% endif %}
-
-                {% if entry.error %}
-                <div class="scene-error">
-                    <span class="dropzone-icon">🥀</span>
-                    <p>This page didn't grow this time.</p>
-                    <small>{{ entry.error }}</small>
-                </div>
+                <form action="/book/{{ book_id }}/page/{{ page.number }}/redo" method="post">
+                    <button class="btn btn-ghost btn-small" type="submit">🔄 Redraw page</button>
+                </form>
+                {% if entry.image and entry.error %}
+                <p class="field-error">{{ entry.error }}</p>
                 {% endif %}
-
-                <div class="page-tools">
-                    {% if entry.image %}
-                    <form class="edit-form" action="/book/{{ book_id }}/page/{{ page.number }}/edit" method="post">
-                        <input class="text-input" type="text" name="instruction" maxlength="{{ edit_max }}" required
-                               placeholder="Change one thing, e.g. make the cow face the camera">
-                        <button class="btn btn-ghost btn-small" type="submit">✏️ Edit</button>
-                    </form>
-                    {% endif %}
-                    <form action="/book/{{ book_id }}/page/{{ page.number }}/redo" method="post">
-                        <button class="btn btn-ghost btn-small" type="submit">🔄 Redraw page</button>
-                    </form>
-                </div>
             </section>
             {% endfor %}
-
-            <section class="card book-card">
-                <span class="scene-number">Last page</span>
-                <div class="about-page">
-                    <img src="{{ portrait }}" alt="{{ about.name }}">
-                    <div>
-                        <p class="about-kicker">About Me</p>
-                        <h2>{{ about.name }}</h2>
-                        {% if about.age %}<p><strong>Age:</strong> {{ about.age }}</p>{% endif %}
-                        {% if about.favorites %}<p><strong>Favorite things:</strong> {{ about.favorites }}</p>{% endif %}
-                        {% if about.about %}<p>{{ about.about }}</p>{% endif %}
-                    </div>
-                </div>
-            </section>
         </div>
 
         <div class="again">
@@ -97,6 +114,70 @@
     </div>
 
     <script>
+        const sheets = [...document.querySelectorAll(".sheet")];
+        const prev = document.getElementById("prev");
+        const next = document.getElementById("next");
+        const count = document.getElementById("page-count");
+        const tools = document.querySelectorAll("[data-tools]");
+        let current = 0;
+
+        function show(index, direction) {
+            if (index < 0 || index >= sheets.length || index === current) return;
+            const leaving = sheets[current];
+            const arriving = sheets[index];
+
+            // Forward: the current page turns away over the spine to reveal
+            // the next. Back: the previous page turns back in over the top.
+            sheets.forEach((s) => s.classList.remove("turn-forward", "turn-back"));
+            if (direction === "forward") {
+                leaving.classList.add("turn-forward");
+                leaving.addEventListener("animationend", () => leaving.classList.remove("turn-forward"), { once: true });
+            } else if (direction === "back") {
+                leaving.classList.add("turn-back");
+                leaving.addEventListener("animationend", () => leaving.classList.remove("turn-back"), { once: true });
+            }
+            leaving.classList.remove("is-active");
+            arriving.classList.add("is-active");
+            current = index;
+            update();
+        }
+
+        function update() {
+            const sheet = sheets[current];
+            count.textContent = sheet.dataset.label;
+            prev.disabled = current === 0;
+            next.disabled = current === sheets.length - 1;
+            tools.forEach((t) => { t.hidden = t.dataset.tools !== sheet.dataset.page; });
+            history.replaceState(null, "", sheet.dataset.page ? `#page-${sheet.dataset.page}` : location.pathname);
+        }
+
+        prev.addEventListener("click", () => show(current - 1, "back"));
+        next.addEventListener("click", () => show(current + 1, "forward"));
+
+        document.addEventListener("keydown", (e) => {
+            if (e.target.closest("input, textarea")) return;
+            if (e.key === "ArrowRight") show(current + 1, "forward");
+            if (e.key === "ArrowLeft") show(current - 1, "back");
+        });
+
+        // Swipe to turn on touch screens.
+        const stage = document.getElementById("stage");
+        let touchX = null;
+        stage.addEventListener("touchstart", (e) => { touchX = e.touches[0].clientX; }, { passive: true });
+        stage.addEventListener("touchend", (e) => {
+            if (touchX === null) return;
+            const dx = e.changedTouches[0].clientX - touchX;
+            if (dx < -40) show(current + 1, "forward");
+            if (dx > 40) show(current - 1, "back");
+            touchX = null;
+        });
+
+        // After an edit or redraw the server sends us back to #page-N.
+        const match = location.hash.match(/^#page-(\d+)$/);
+        const start = match ? sheets.findIndex((s) => s.dataset.page === match[1]) : -1;
+        if (start > 0) show(start);
+        update();
+
         const loading = document.getElementById("loading");
         document.querySelectorAll(".page-tools form").forEach((form) =>
             form.addEventListener("submit", () => {

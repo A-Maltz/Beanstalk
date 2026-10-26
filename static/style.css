@@ -496,39 +496,110 @@ textarea:focus,
     to { width: 95%; }
 }
 
-/* ---------- Result page ---------- */
+/* ---------- Result page: the book ---------- */
+
+img {
+    max-width: 100%;
+}
 
 .download {
     margin-top: 1rem;
 }
 
+.reader {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1rem;
+}
+
+/* The open book: a cover-colored board with the page sheet inset, so it
+   reads as a hardback rather than a picture on a web page. */
 .book {
-    display: flex;
-    flex-direction: column;
-    gap: 1.25rem;
-}
-
-.book-card {
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
-    align-items: flex-start;
-}
-
-/* Preview of a book page: the story text is HTML over the art, the same
-   way the PDF draws it - the image model never draws it. */
-.book-page {
-    position: relative;
     width: 100%;
-    border-radius: 12px;
-    overflow: hidden;
+    padding: clamp(0.5rem, 2vw, 1rem);
+    background: linear-gradient(135deg, #2f8a4a, #1f5f33);
+    border-radius: 14px;
+    box-shadow:
+        0 18px 40px rgba(40, 30, 10, 0.25),
+        inset 0 0 0 3px rgba(255, 255, 255, 0.12);
+    perspective: 2200px;
 }
 
-.book-page img {
+/* All sheets share one 4:3 slot, the same aspect as the art and the PDF. */
+.book-stage {
+    position: relative;
+    aspect-ratio: 4 / 3;
+    container-type: inline-size;
+}
+
+.sheet {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    border-radius: 6px;
+    background: #fffaee;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+    visibility: hidden;
+    backface-visibility: hidden;
+}
+
+/* Page gutter shading on the left edge, like paper curving into a spine. */
+.sheet::after {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 6%;
+    background: linear-gradient(90deg, rgba(0, 0, 0, 0.22), transparent);
+    pointer-events: none;
+}
+
+.sheet.is-active {
+    visibility: visible;
+    z-index: 2;
+}
+
+.sheet.turn-forward,
+.sheet.turn-back {
+    visibility: visible;
+    z-index: 3;
+    animation: 0.55s ease-in forwards;
+}
+
+.sheet.turn-forward {
+    transform-origin: left center;
+    animation-name: turn-forward;
+}
+
+.sheet.turn-back {
+    transform-origin: right center;
+    animation-name: turn-back;
+}
+
+@keyframes turn-forward {
+    to { transform: rotateY(-95deg); filter: brightness(0.7); }
+}
+
+@keyframes turn-back {
+    to { transform: rotateY(95deg); filter: brightness(0.7); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .sheet.turn-forward,
+    .sheet.turn-back {
+        animation-duration: 0.01s;
+    }
+}
+
+.sheet-art {
     display: block;
     width: 100%;
+    height: 100%;
+    object-fit: cover;
 }
 
+/* Story text is HTML over the art, sized relative to the page the same way
+   the PDF draws it - the image model never draws it. */
 .book-text {
     position: absolute;
     left: 11%;
@@ -538,18 +609,18 @@ textarea:focus,
     text-wrap: balance;
     font-family: "Fredoka", system-ui, sans-serif;
     font-weight: 600;
-    font-size: clamp(1.1rem, 3.2vw, 2rem);
+    font-size: 4.2cqw;
     line-height: 1.2;
     color: var(--ink);
     text-shadow: 0 0 3px #fffaee, 0 0 3px #fffaee, 0 0 6px #fffaee;
 }
 
 .book-text-top {
-    top: 6%;
+    top: 7%;
 }
 
 .book-text-bottom {
-    bottom: 6%;
+    bottom: 7%;
 }
 
 .book-text-dark {
@@ -557,11 +628,137 @@ textarea:focus,
     text-shadow: 0 0 3px var(--ink), 0 0 3px var(--ink), 0 0 6px var(--ink);
 }
 
+/* Cover and About Me share a two-column layout: portrait + words. The
+   portrait is a tall full-body image, so it's contained, never cropped. */
+.sheet-split {
+    display: grid;
+    grid-template-columns: 38% 1fr;
+    gap: 5cqw;
+    align-items: center;
+    height: 100%;
+    padding: 5cqw 6cqw 5cqw 8cqw;
+    grid-template-rows: 100%;
+}
+
+.sheet-portrait {
+    justify-self: center;
+    width: auto;
+    height: auto;
+    max-width: 100%;
+    max-height: 100%;
+    border-radius: 2.5cqw;
+    box-shadow: 0 1cqw 3cqw rgba(40, 30, 10, 0.18);
+}
+
+.sheet-cover {
+    background:
+        radial-gradient(circle at 88% 14%, var(--sun) 0 4cqw, transparent 4.3cqw),
+        linear-gradient(var(--sky-top), var(--sky-bottom));
+}
+
+.cover-kicker,
+.about-kicker {
+    font-family: "Fredoka", system-ui, sans-serif;
+    font-weight: 600;
+    color: var(--green-dark);
+    font-size: 2.6cqw;
+    margin: 0;
+}
+
+.cover-title {
+    font-size: 6.4cqw;
+    line-height: 1.05;
+    margin: 1cqw 0 2cqw;
+}
+
+.cover-star {
+    font-family: "Fredoka", system-ui, sans-serif;
+    font-size: 3.4cqw;
+    margin: 0;
+}
+
+.cover-star strong {
+    color: var(--green-dark);
+}
+
+.sheet-about h2 {
+    font-size: 6cqw;
+    line-height: 1.1;
+    margin: 0.5cqw 0 2.5cqw;
+}
+
+.about-field {
+    margin: 0 0 2cqw;
+    font-size: 2.3cqw;
+    line-height: 1.35;
+}
+
+.about-field span {
+    display: block;
+    font-size: 1.5cqw;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.sheet-error {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    height: 100%;
+    padding: 2rem;
+    text-align: center;
+    background: var(--danger-soft);
+    color: var(--danger);
+}
+
+.sheet-error p {
+    margin: 0;
+    font-weight: 700;
+}
+
+/* Prev / page count / next */
+.book-nav {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 1rem;
+}
+
+.page-count {
+    min-width: 7.5rem;
+    text-align: center;
+    font-family: "Fredoka", system-ui, sans-serif;
+    font-weight: 500;
+    color: var(--muted);
+}
+
+.book-nav .btn:disabled {
+    visibility: hidden;
+}
+
+/* Edit / redraw tools for whichever story page is open. */
 .page-tools {
+    width: 100%;
     display: flex;
     flex-wrap: wrap;
     gap: 0.5rem;
-    width: 100%;
+    align-items: center;
+}
+
+.page-tools[hidden] {
+    display: none;
+}
+
+.page-tools-label {
+    flex-basis: 100%;
+    margin: 0;
+    font-family: "Fredoka", system-ui, sans-serif;
+    font-weight: 500;
+    color: var(--green-dark);
 }
 
 .edit-form {
@@ -574,107 +771,7 @@ textarea:focus,
     padding: 0.45rem 0.8rem;
 }
 
-.about-page {
-    display: grid;
-    grid-template-columns: 260px 1fr;
-    gap: 1.5rem;
-    align-items: center;
-    width: 100%;
-}
-
-.about-page img {
-    width: 100%;
-    border-radius: 16px;
-}
-
-.about-page h2 {
-    font-size: 2rem;
-    margin: 0 0 0.5rem;
-}
-
-.about-page p {
-    margin: 0.25rem 0;
-}
-
-.about-kicker {
-    font-family: "Fredoka", system-ui, sans-serif;
-    color: var(--green-dark);
-    font-size: 1.1rem;
-}
-
-.generated {
-    width: 100%;
-    display: block;
-    border-radius: 12px;
-}
-
-.portrait-card {
-    display: grid;
-    grid-template-columns: 220px 1fr;
-    gap: 1.5rem;
-    align-items: center;
-    margin-bottom: 1.25rem;
-}
-
-.portrait-card .generated {
-    border-radius: 50%;
-    aspect-ratio: 1;
-    object-fit: cover;
-    border: 6px solid var(--green-soft);
-}
-
-.scene-number {
-    font-family: "Fredoka", system-ui, sans-serif;
-    font-size: 0.85rem;
-    font-weight: 500;
-    color: var(--green-dark);
-    background: var(--green-soft);
-    padding: 0.15rem 0.7rem;
-    border-radius: 999px;
-}
-
-.scene-error {
-    width: 100%;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    text-align: center;
-    padding: 2rem 1rem;
-    background: var(--danger-soft);
-    color: var(--danger);
-    border-radius: 12px;
-}
-
-.scene-error p {
-    margin: 0.25rem 0;
-    font-weight: 700;
-}
-
 .again {
     text-align: center;
     margin-top: 2rem;
-}
-
-@media (max-width: 560px) {
-    .portrait-card {
-        grid-template-columns: 1fr;
-        justify-items: center;
-        text-align: center;
-    }
-
-    .portrait-card .generated {
-        max-width: 200px;
-    }
-
-    .about-page {
-        grid-template-columns: 1fr;
-    }
-
-    .about-page img {
-        max-width: 220px;
-    }
-
-    .book-text {
-        font-size: 1.1rem;
-    }
 }

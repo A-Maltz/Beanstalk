@@ -3,6 +3,7 @@ import base64
 import uuid
 from collections import OrderedDict
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from dotenv import load_dotenv
 
@@ -20,6 +21,9 @@ from story import pages_to_build
 app = FastAPI()
 app.mount("/static", StaticFiles(directory="static"), name="static")
 templates = Jinja2Templates(directory="templates")
+# Appended to the stylesheet URL so browsers fetch the new CSS after a deploy
+# instead of reusing a cached copy.
+templates.env.globals["static_version"] = int(Path("static/style.css").stat().st_mtime)
 
 # Customization groups shown on the form. Each option maps a short label
 # (what the user sees and submits) to the phrase inserted into the prompt.
