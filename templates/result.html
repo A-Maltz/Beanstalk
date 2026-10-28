@@ -110,9 +110,9 @@
                 <form action="/book/{{ book_id }}/page/{{ page.number }}/redo" method="post">
                     <button class="btn btn-ghost btn-small" type="submit">🔄 Redraw {% if page.number == 0 %}cover{% else %}page{% endif %}</button>
                 </form>
-                {% if entry.bean_warning %}
-                <p class="page-warning">🫘 {{ entry.bean_warning }}</p>
-                {% endif %}
+                {% for warning in entry.warnings %}
+                <p class="page-warning">⚠️ {{ warning }}</p>
+                {% endfor %}
                 {% if entry.error and (entry.image or page.number == 0) %}
                 <p class="field-error">{{ entry.error }}</p>
                 {% endif %}

@@ -321,26 +321,34 @@ def _boxes(items) -> list[tuple[float, float, float, float]]:
 
 def inspect_page(image_bytes: bytes) -> dict:
     """Look at a finished page with a fast text model. Returns
-    {"faces": [...], "beans": n}: boxes (top, left, bottom, right), as
-    fractions of the image, around every face or head - so the story text
-    can avoid them - and how many beans are in the picture."""
+    {"faces": [...], "text": [...], "beans": n}: boxes (top, left, bottom,
+    right), as fractions of the image, around every face or head and around
+    any lettering the model drew despite being told not to - so the story
+    text can avoid both - and how many beans are in the picture."""
     prompt = (
-        "Look carefully at this illustration and return JSON with two lists:\n"
+        "Look carefully at this illustration and return JSON with three lists:\n"
         '- "faces": every face or head of a person or animal, including small '
         "ones in the background and heads seen from behind.\n"
         '- "beans": every single bean or seed visible anywhere, whether in a '
         "hand, in the air or on the ground. List each bean separately, even "
         "if they are close together.\n"
+        '- "text": every patch of written letters, words, numbers or signs '
+        "drawn in the picture (not shapes or patterns that merely look like "
+        "writing).\n"
         'Each item is {"box_2d": [ymin, xmin, ymax, xmax]} on a 0-1000 scale. '
         "Use [] when there are none."
     )
     if FAKE_IMAGES:
-        return {"faces": [], "beans": None}
+        return {"faces": [], "text": [], "beans": None}
     response = _generate(
         DETECT_MODEL,
         [prompt, load_image(image_bytes)],
         types.GenerateContentConfig(response_mime_type="application/json"),
     )
     found = json.loads(response.text or "{}")
-    return {"faces": _boxes(found.get("faces")), "beans": len(found.get("beans") or [])}
+    return {
+        "faces": _boxes(found.get("faces")),
+        "text": _boxes(found.get("text")),
+        "beans": len(found.get("beans") or []),
+    }
 

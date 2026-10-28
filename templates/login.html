@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex">
+    <title>Beanstalk Me</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/style.css?v={{ static_version }}">
+</head>
+<body>
+    <header class="hero">
+        <div class="hero-inner">
+            <span class="hero-badge">🔒 Private</span>
+            <h1>Put yourself in <em>Jack and the Beanstalk</em></h1>
+            <p>Enter the password to make a book.</p>
+        </div>
+    </header>
+
+    <main>
+        {% if error %}
+        <div class="alert" role="alert">
+            <strong>{{ error }}</strong>
+        </div>
+        {% endif %}
+
+        <form class="card login-card" action="/login" method="post">
+            <input type="hidden" name="next" value="{{ next }}">
+            <label class="legend" for="password">Password</label>
+            <input class="text-input" type="password" id="password" name="password" required autofocus autocomplete="current-password">
+            <button type="submit" class="btn btn-primary btn-big">🌱 Come in</button>
+        </form>
+    </main>
+</body>
+</html>

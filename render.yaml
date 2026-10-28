@@ -10,3 +10,5 @@ services:
         value: 3.13.2
       - key: GEMINI_API_KEY
         sync: false
+      - key: SITE_PASSWORD
+        sync: false

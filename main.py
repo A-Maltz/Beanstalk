@@ -1,6 +1,11 @@
 import asyncio
 import base64
+import hashlib
+import hmac
+import os
+import time
 import uuid
+from urllib.parse import quote
 from io import BytesIO
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -26,6 +31,90 @@ templates = Jinja2Templates(directory="templates")
 # instead of reusing a cached copy.
 templates.env.globals["static_version"] = int(Path("static/style.css").stat().st_mtime)
 templates.env.globals["fake_images"] = imagegen.FAKE_IMAGES
+
+# ---------- Password gate ----------
+#
+# One shared password, from SITE_PASSWORD (in .env locally, in Render's
+# Environment settings when deployed), keeps strangers and bots from running
+# up the Gemini bill. Logging in sets a cookie derived from the password, so
+# changing the password logs everyone out. Unset = no gate (local dev only).
+
+SITE_PASSWORD = os.environ.get("SITE_PASSWORD", "")
+AUTH_COOKIE = "beanstalk_auth"
+AUTH_DAYS = 30
+MAX_FAILED_LOGINS = 5
+LOCKOUT_SECONDS = 300
+OPEN_PATHS = ("/login", "/static/")
+
+# Client address -> times of recent wrong passwords.
+_failed_logins: dict[str, list[float]] = {}
+
+if not SITE_PASSWORD:
+    print("WARNING: SITE_PASSWORD is not set - the site is open to anyone.")
+
+
+def _auth_token() -> str:
+    return hmac.new(SITE_PASSWORD.encode(), b"beanstalk-site-access", hashlib.sha256).hexdigest()
+
+
+def _client_ip(request: Request) -> str:
+    # Render sits behind a proxy that puts the real address first here.
+    forwarded = request.headers.get("x-forwarded-for", "")
+    return forwarded.split(",")[0].strip() or (request.client.host if request.client else "?")
+
+
+def _safe_next(target: str) -> str:
+    """Only send people back to a page on this site after logging in."""
+    return target if target.startswith("/") and not target.startswith("//") else "/"
+
+
+@app.middleware("http")
+async def require_password(request: Request, call_next):
+    path = request.url.path
+    if not SITE_PASSWORD or path.startswith(OPEN_PATHS):
+        return await call_next(request)
+    if hmac.compare_digest(request.cookies.get(AUTH_COOKIE, ""), _auth_token()):
+        return await call_next(request)
+    if request.method == "GET":
+        return RedirectResponse(f"/login?next={quote(path)}", status_code=303)
+    return Response("Please log in first.", status_code=401)
+
+
+@app.get("/login", response_class=HTMLResponse)
+def login_page(request: Request, next: str = "/"):
+    return templates.TemplateResponse(request, "login.html", {"next": _safe_next(next)})
+
+
+@app.post("/login")
+async def login(request: Request, password: str = Form(""), next: str = Form("/")):
+    ip = _client_ip(request)
+    now = time.time()
+    recent = [t for t in _failed_logins.get(ip, []) if now - t < LOCKOUT_SECONDS]
+    if len(recent) >= MAX_FAILED_LOGINS:
+        _failed_logins[ip] = recent
+        return templates.TemplateResponse(
+            request, "login.html",
+            {"next": _safe_next(next), "error": "Too many wrong tries. Wait a few minutes and try again."},
+            status_code=429,
+        )
+    if not SITE_PASSWORD or not hmac.compare_digest(password.encode(), SITE_PASSWORD.encode()):
+        _failed_logins[ip] = recent + [now]
+        return templates.TemplateResponse(
+            request, "login.html",
+            {"next": _safe_next(next), "error": "That password isn't right."},
+            status_code=401,
+        )
+    _failed_logins.pop(ip, None)
+    response = RedirectResponse(_safe_next(next), status_code=303)
+    response.set_cookie(
+        AUTH_COOKIE,
+        _auth_token(),
+        max_age=AUTH_DAYS * 24 * 3600,
+        httponly=True,
+        samesite="lax",
+        secure=request.headers.get("x-forwarded-proto", request.url.scheme) == "https",
+    )
+    return response
 
 # Customization groups shown on the form. Each option maps a short label
 # (what the user sees and submits) to the phrase inserted into the prompt.
@@ -134,34 +223,70 @@ def _shrink_photo(photo_bytes: bytes) -> bytes:
     return out.getvalue()
 
 
-async def _finished(found: Book, spec, mime: str, data: bytes) -> dict:
-    """A drawn page plus where its text goes (placed clear of any faces) and,
-    on pages the story gives a bean count, how many beans were drawn."""
+async def _inspect(data: bytes) -> dict:
     try:
-        seen = await asyncio.to_thread(imagegen.inspect_page, data)
+        return await asyncio.to_thread(imagegen.inspect_page, data)
     except Exception:
-        # Couldn't tell: fall back to the storyboard's text band, no bean check.
-        seen = {"faces": [], "beans": None}
-    art = {"mime": mime, "data": data, "layout": book.layout(spec, found.about["name"], seen["faces"])}
-    # Flagged rather than fixed automatically: an edit costs another image
-    # call and, tested, didn't reliably bring the count down.
-    if spec.beans and seen["beans"] is not None and seen["beans"] != spec.beans:
-        art["bean_warning"] = (
-            f"This picture seems to show {seen['beans']} beans, but the story says "
-            f"{spec.beans}. Redraw the page to try again."
+        # Couldn't tell: no obstacles known, no checks possible.
+        return {"faces": [], "text": [], "beans": None}
+
+
+def _problems(spec, seen: dict) -> list[str]:
+    """What's wrong with a drawn page, in words for the person reading it."""
+    problems = []
+    if seen["text"]:
+        problems.append(
+            "The picture has lettering drawn into it, which can clash with the "
+            "story text. Redraw the page to try again."
         )
-    return art
+    if spec.beans and seen["beans"] is not None and seen["beans"] != spec.beans:
+        problems.append(
+            f"This picture seems to show {seen['beans']} beans, but the story "
+            f"says {spec.beans}. Redraw the page to try again."
+        )
+    return problems
+
+
+def _art(found: Book, spec, mime: str, data: bytes, seen: dict) -> dict:
+    """A drawn page plus where its text goes - clear of faces and of any
+    lettering the model drew - and anything still wrong with it."""
+    obstacles = seen["faces"] + seen["text"]
+    return {
+        "mime": mime,
+        "data": data,
+        "layout": book.layout(spec, found.about["name"], obstacles),
+        "warnings": _problems(spec, seen),
+    }
+
+
+async def _finished(found: Book, spec, mime: str, data: bytes) -> dict:
+    """An edited page: checked and placed, but never redrawn, since that would
+    throw away the edit the person asked for."""
+    return _art(found, spec, mime, data, await _inspect(data))
 
 
 async def _render(found: Book, spec, delay: float = 0) -> dict:
+    """Draw a page. If it breaks the story (wrong bean count) or has lettering
+    in it, draw it once more and keep whichever came out better."""
     await asyncio.sleep(delay)
-    try:
-        mime, data = await asyncio.to_thread(
-            imagegen.render_page, found.reference[1], found.photo, spec, found.style
-        )
-    except Exception as exc:
-        return {"error": str(exc)}
-    return await _finished(found, spec, mime, data)
+    best = None
+    for _ in range(2):
+        try:
+            mime, data = await asyncio.to_thread(
+                imagegen.render_page, found.reference[1], found.photo, spec, found.style
+            )
+        except Exception as exc:
+            if best is None:
+                return {"error": str(exc)}
+            break
+        seen = await _inspect(data)
+        problems = _problems(spec, seen)
+        if best is None or len(problems) < len(best[3]):
+            best = (mime, data, seen, problems)
+        if not problems:
+            break
+    mime, data, seen, _ = best
+    return _art(found, spec, mime, data, seen)
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -231,7 +356,7 @@ def show_book(request: Request, book_id: str):
         if "data" in art:
             entry["image"] = _data_url(art["mime"], art["data"])
             entry["layout"] = art["layout"]
-            entry["bean_warning"] = art.get("bean_warning")
+            entry["warnings"] = art.get("warnings", [])
         entries.append(entry)
 
     return templates.TemplateResponse(

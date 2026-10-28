@@ -884,3 +884,13 @@ img {
     text-align: center;
     margin-top: 2rem;
 }
+
+/* ---------- Login ---------- */
+
+.login-card {
+    gap: 0.9rem;
+}
+
+.login-card .legend {
+    margin-bottom: 0;
+}
