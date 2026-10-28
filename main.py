@@ -25,6 +25,7 @@ templates = Jinja2Templates(directory="templates")
 # Appended to the stylesheet URL so browsers fetch the new CSS after a deploy
 # instead of reusing a cached copy.
 templates.env.globals["static_version"] = int(Path("static/style.css").stat().st_mtime)
+templates.env.globals["fake_images"] = imagegen.FAKE_IMAGES
 
 # Customization groups shown on the form. Each option maps a short label
 # (what the user sees and submits) to the phrase inserted into the prompt.
@@ -134,12 +135,22 @@ def _shrink_photo(photo_bytes: bytes) -> bytes:
 
 
 async def _finished(found: Book, spec, mime: str, data: bytes) -> dict:
-    """A drawn page plus where its text goes, placed clear of any faces."""
+    """A drawn page plus where its text goes (placed clear of any faces) and,
+    on pages the story gives a bean count, how many beans were drawn."""
     try:
-        faces = await asyncio.to_thread(imagegen.find_faces, data)
+        seen = await asyncio.to_thread(imagegen.inspect_page, data)
     except Exception:
-        faces = []  # Couldn't tell: fall back to the storyboard's text band.
-    return {"mime": mime, "data": data, "layout": book.layout(spec, found.about["name"], faces)}
+        # Couldn't tell: fall back to the storyboard's text band, no bean check.
+        seen = {"faces": [], "beans": None}
+    art = {"mime": mime, "data": data, "layout": book.layout(spec, found.about["name"], seen["faces"])}
+    # Flagged rather than fixed automatically: an edit costs another image
+    # call and, tested, didn't reliably bring the count down.
+    if spec.beans and seen["beans"] is not None and seen["beans"] != spec.beans:
+        art["bean_warning"] = (
+            f"This picture seems to show {seen['beans']} beans, but the story says "
+            f"{spec.beans}. Redraw the page to try again."
+        )
+    return art
 
 
 async def _render(found: Book, spec, delay: float = 0) -> dict:
@@ -220,6 +231,7 @@ def show_book(request: Request, book_id: str):
         if "data" in art:
             entry["image"] = _data_url(art["mime"], art["data"])
             entry["layout"] = art["layout"]
+            entry["bean_warning"] = art.get("bean_warning")
         entries.append(entry)
 
     return templates.TemplateResponse(

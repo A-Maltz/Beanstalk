@@ -9,8 +9,9 @@ Wraps the calls this app makes to Gemini:
    cartoon's) and the book's style string, unchanged, every time.
 3. edit_page()      - change one thing on an already-drawn page instead of
    regenerating it, so everything else on the page stays put.
-4. find_faces()     - ask a fast text model where the faces are on a finished
-   page, so the story text can be placed where it won't cover one.
+4. inspect_page()   - ask a fast text model where the faces are on a finished
+   page, so the story text can be placed where it won't cover one, and how
+   many beans it shows.
 
 The model never draws the story text: every prompt asks for no lettering,
 and the PDF layer adds the text afterwards.
@@ -36,7 +37,10 @@ from PIL import Image, ImageEnhance, ImageFilter, ImageOps, ImageStat
 
 from story import CAST, Page
 
-MODEL = "gemini-2.5-flash-image"
+# The image model. gemini-2.5-flash-image is being retired. Flash Lite is the
+# cheapest (~$0.034/image); set GEMINI_IMAGE_MODEL=gemini-3.1-flash-image for
+# the full model (~$0.067/image) to compare quality.
+MODEL = os.environ.get("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-lite-image")
 # gemini-2.5-flash is closed to new API keys; this is its named successor.
 DETECT_MODEL = "gemini-3.8-flash"
 ASPECT_RATIO = "4:3"
@@ -83,6 +87,10 @@ RETRYABLE_CODES = {429, 500, 503, 504}
 ATTEMPTS = 3
 RETRY_WAIT_SECONDS = 4  # Doubled after each failed attempt.
 
+# FAKE_IMAGES=1 (in .env, never on Render) swaps every Gemini call for a
+# placeholder picture, so the app can be clicked through for free.
+FAKE_IMAGES = os.environ.get("FAKE_IMAGES") == "1"
+
 _client: genai.Client | None = None
 
 
@@ -128,6 +136,8 @@ def _call_model(
     prompt: str, *images: Image.Image, aspect_ratio: str = ASPECT_RATIO
 ) -> tuple[str, bytes]:
     """Send one prompt + reference images, return (mime_type, image_bytes)."""
+    if FAKE_IMAGES:
+        return _placeholder(aspect_ratio)
     response = _generate(
         MODEL,
         [prompt, *images],
@@ -148,6 +158,18 @@ def _call_model(
         "Gemini returned no image (likely blocked by a safety filter). "
         f"Text response: {response.text!r}"
     )
+
+
+def _placeholder(aspect_ratio: str) -> tuple[str, bytes]:
+    """A plain test picture in the requested shape, for FAKE_IMAGES mode."""
+    w, h = (int(n) for n in aspect_ratio.split(":"))
+    size = (1152, 864) if w > h else (864, 1152)
+    image = Image.new("RGB", size, (150, 190, 140))
+    sky = Image.linear_gradient("L").resize(size).point(lambda v: 255 - v)
+    image.paste((120, 180, 230), mask=sky)
+    out = BytesIO()
+    image.save(out, "PNG")
+    return "image/png", out.getvalue()
 
 
 def _is_blank_strip(strip: Image.Image) -> bool:
@@ -289,23 +311,36 @@ def edit_page(
     return _draw_page(prompt, page_image, reference, photo)
 
 
-def find_faces(image_bytes: bytes) -> list[tuple[float, float, float, float]]:
-    """Boxes (top, left, bottom, right), as fractions of the image, around
-    every face or head on a page."""
+def _boxes(items) -> list[tuple[float, float, float, float]]:
+    boxes = []
+    for item in items or []:
+        y0, x0, y1, x1 = (min(max(v / 1000, 0.0), 1.0) for v in item["box_2d"])
+        boxes.append((y0, x0, y1, x1))
+    return boxes
+
+
+def inspect_page(image_bytes: bytes) -> dict:
+    """Look at a finished page with a fast text model. Returns
+    {"faces": [...], "beans": n}: boxes (top, left, bottom, right), as
+    fractions of the image, around every face or head - so the story text
+    can avoid them - and how many beans are in the picture."""
     prompt = (
-        "Find every face or head of a person or animal in this illustration, "
-        "including small ones in the background and heads seen from behind. "
-        'Return a JSON list of objects like {"box_2d": [ymin, xmin, ymax, '
-        "xmax]} with coordinates on a 0-1000 scale. Return [] if there are "
-        "none."
+        "Look carefully at this illustration and return JSON with two lists:\n"
+        '- "faces": every face or head of a person or animal, including small '
+        "ones in the background and heads seen from behind.\n"
+        '- "beans": every single bean or seed visible anywhere, whether in a '
+        "hand, in the air or on the ground. List each bean separately, even "
+        "if they are close together.\n"
+        'Each item is {"box_2d": [ymin, xmin, ymax, xmax]} on a 0-1000 scale. '
+        "Use [] when there are none."
     )
+    if FAKE_IMAGES:
+        return {"faces": [], "beans": None}
     response = _generate(
         DETECT_MODEL,
         [prompt, load_image(image_bytes)],
         types.GenerateContentConfig(response_mime_type="application/json"),
     )
-    boxes = []
-    for item in json.loads(response.text or "[]"):
-        y0, x0, y1, x1 = (min(max(v / 1000, 0.0), 1.0) for v in item["box_2d"])
-        boxes.append((y0, x0, y1, x1))
-    return boxes
+    found = json.loads(response.text or "{}")
+    return {"faces": _boxes(found.get("faces")), "beans": len(found.get("beans") or [])}
+

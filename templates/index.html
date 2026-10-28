@@ -13,6 +13,7 @@
     <header class="hero">
         <div class="hero-inner">
             <span class="hero-badge">📖 A picture book starring your child</span>
+            {% if fake_images %}<span class="hero-badge test-badge">🧪 Test mode: placeholder pictures, no Gemini calls</span>{% endif %}
             <h1>Put yourself in <em>Jack and the Beanstalk</em></h1>
             <p>Share a photo, pick a style and a look, tell us a little about them, and we'll draw them into the story as Jack.</p>
         </div>
@@ -146,7 +147,11 @@
             showPreview(file);
         }
 
-        fileInput.addEventListener("change", () => showPreview(fileInput.files[0]));
+        // Choosing a file instead of snapping one means the camera isn't needed.
+        fileInput.addEventListener("change", () => {
+            stopCamera();
+            showPreview(fileInput.files[0]);
+        });
 
         // Drag and drop onto the photo box.
         ["dragenter", "dragover"].forEach((type) =>
@@ -161,7 +166,10 @@
         dropzone.addEventListener("drop", (e) => {
             e.preventDefault();
             const file = e.dataTransfer.files[0];
-            if (file && file.type.startsWith("image/")) setFile(file);
+            if (file && file.type.startsWith("image/")) {
+                stopCamera();
+                setFile(file);
+            }
         });
 
         // Webcam capture: snap a frame and put it into the file input, so the
@@ -171,6 +179,18 @@
         const video = document.getElementById("camera-video");
         const cameraError = document.getElementById("camera-error");
         let stream = null;
+
+        // Turn the camera off (the browser's camera light goes out) and put
+        // the buttons back. Safe to call when it isn't running.
+        function stopCamera(label = "🎥 Use my camera") {
+            if (stream) stream.getTracks().forEach((track) => track.stop());
+            stream = null;
+            video.srcObject = null;
+            video.hidden = true;
+            snapBtn.hidden = true;
+            startBtn.textContent = label;
+            startBtn.hidden = false;
+        }
 
         startBtn.addEventListener("click", async () => {
             cameraError.hidden = true;
@@ -199,12 +219,12 @@
                 setFile(new File([blob], "selfie.jpg", { type: "image/jpeg" }));
             }, "image/jpeg", 0.92);
 
-            stream.getTracks().forEach((track) => track.stop());
-            video.hidden = true;
-            snapBtn.hidden = true;
-            startBtn.textContent = "🔄 Retake photo";
-            startBtn.hidden = false;
+            stopCamera("🔄 Retake photo");
         });
+
+        // Never leave the camera running while the book generates or after
+        // leaving the page.
+        window.addEventListener("pagehide", () => stopCamera());
 
         // Character counter for the free-text box.
         const about = document.getElementById("about");
@@ -227,6 +247,7 @@
         let stepTimers = [];
 
         form.addEventListener("submit", () => {
+            stopCamera();
             generateBtn.disabled = true;
             loading.hidden = false;
             stepTimers = steps.map(([delay, text]) =>

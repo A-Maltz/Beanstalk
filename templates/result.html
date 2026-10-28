@@ -13,6 +13,7 @@
     <header class="hero hero-small">
         <div class="hero-inner">
             <span class="hero-badge">📖 Once upon a time...</span>
+            {% if fake_images %}<span class="hero-badge test-badge">🧪 Test mode: placeholder pictures, no Gemini calls</span>{% endif %}
             <h1>Jack and the Beanstalk, starring {{ about.name }}</h1>
             <div class="download">
                 {% if complete %}
@@ -109,6 +110,9 @@
                 <form action="/book/{{ book_id }}/page/{{ page.number }}/redo" method="post">
                     <button class="btn btn-ghost btn-small" type="submit">🔄 Redraw {% if page.number == 0 %}cover{% else %}page{% endif %}</button>
                 </form>
+                {% if entry.bean_warning %}
+                <p class="page-warning">🫘 {{ entry.bean_warning }}</p>
+                {% endif %}
                 {% if entry.error and (entry.image or page.number == 0) %}
                 <p class="field-error">{{ entry.error }}</p>
                 {% endif %}

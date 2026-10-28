@@ -4,10 +4,12 @@ What still needs work in this build (3 of 20 pages: storyboard, prompts, PDF).
 
 ## Image quality
 
-- **Bean count is wrong.** Page 3 test render drew 8 beans, not 5. Page 2 says
-  "exactly five" in the prompt but nothing checks it. Try the edit endpoint
-  ("leave exactly five beans") as an automatic second pass, or count them by eye
-  in the Playground across ~10 runs to see how often it fails.
+- **Bean count is still wrong sometimes.** The prompt now names each bean
+  once (one red, one blue, one gold, one purple, one green, "no others") and
+  the page inspector counts the beans; a wrong count shows a warning on that
+  page. Tried fixing it automatically with the edit endpoint ("remove every
+  extra bean"): the test page still had 8 beans afterwards, so it isn't
+  automatic - it would cost an extra image call for nothing.
 - **Page 3 staging ignores "upstairs".** The mother throws from a ground-floor
   window, level with Jack in the doorway, and the beans float beside the wall
   instead of visibly falling into the garden. The prompt needs a clearer
@@ -66,8 +68,10 @@ What still needs work in this build (3 of 20 pages: storyboard, prompts, PDF).
   3 times (waiting 4 s, then 8 s), and calls start 1 s apart. That hasn't been
   tested against a real rate limit; on the free tier a busy minute may still
   outlast the retries. Safety blocks still need a manual "Redraw page".
-- **Model churn.** gemini-2.5-flash already refuses new API keys; the image
-  model (gemini-2.5-flash-image) still works but may follow. Model names are
+- **Model churn.** gemini-2.5-flash already refuses new API keys, and
+  Google lists gemini-2.5-flash-image (the image model this app uses) as
+  shut down from Oct 2, 2026 - it still answered on Oct 26, but needs moving
+  to gemini-3.1-flash-image or the cheaper gemini-3.1-flash-lite-image. Model names are
   constants at the top of `imagegen.py`.
 - Edits are capped at 200 characters and there's no undo: an edit that makes
   the page worse can only be fixed by redrawing the page.

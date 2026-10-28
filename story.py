@@ -38,6 +38,14 @@ STYLES = {
 }
 DEFAULT_STYLE = next(iter(STYLES))
 
+# The five magic beans, described the same way on every page they appear in.
+# Naming each one once gives the model a count to follow; "five beans" alone
+# often comes back as eight.
+BEANS = (
+    "exactly five beans and no others anywhere in the picture: one red, one "
+    "blue, one gold, one purple and one green"
+)
+
 # Recurring characters, described the same way on every page they appear in.
 CAST = {
     "mother": (
@@ -68,6 +76,7 @@ class Page:
     text_zone: str       # "top" or "bottom": where the text goes on the page.
     text_zone_prompt: str  # How to keep that zone clear, in the model's words.
     dark: bool = False   # Light text on dark art instead of dark on light.
+    beans: int = 0       # Beans the story says are in the picture; checked after drawing.
 
 
 PAGES = [
@@ -100,9 +109,8 @@ PAGES = [
         text="Five magic beans, said the old man. For one cow.",
         scene=(
             "A dirt road winding to market through green fields. The old man "
-            "holds out his open palm with exactly five shiny beans in it, "
-            "each a different color: red, blue, gold, purple and green. Jack "
-            "holds Milky-White's rope."
+            f"holds out his open palm with {BEANS}, shiny and clearly "
+            "separate. Jack holds Milky-White's rope."
         ),
         cast=("old_man", "cow"),
         jack=(
@@ -115,14 +123,15 @@ PAGES = [
             "The top quarter of the image is open, clear pale-blue sky with "
             "at most a few faint clouds: no birds, branches or detail there."
         ),
+        beans=5,
     ),
     Page(
         number=3,
         text="Beans! she cried. And out the window they went.",
         scene=(
             "Outside the cottage at dusk. Jack's mother leans out of a lit "
-            "upstairs window, angrily throwing the five colored beans, which "
-            "scatter through the air into the garden below. Jack stands in "
+            f"upstairs window, angrily throwing {BEANS}. They scatter, well "
+            "apart, through the air into the garden below. Jack stands in "
             "the cottage doorway, watching."
         ),
         cast=("mother",),
@@ -140,6 +149,7 @@ PAGES = [
             "characters, beans or detail there."
         ),
         dark=True,
+        beans=5,
     ),
     # Not built yet. Kept here so the data model is proven to fit it.
     Page(

@@ -68,6 +68,11 @@ h1, h2, legend, .legend, .btn {
     color: var(--green-dark);
 }
 
+.test-badge {
+    background: #fff4d6;
+    color: #7a5a00;
+}
+
 .hero h1 {
     font-size: clamp(1.8rem, 5vw, 2.6rem);
     font-weight: 600;
@@ -848,6 +853,16 @@ img {
     font-family: "Fredoka", system-ui, sans-serif;
     font-weight: 500;
     color: var(--green-dark);
+}
+
+.page-warning {
+    flex-basis: 100%;
+    margin: 0;
+    padding: 0.6rem 0.9rem;
+    border-radius: 12px;
+    background: #fff4d6;
+    color: #7a5a00;
+    font-weight: 600;
 }
 
 .edit-form {
