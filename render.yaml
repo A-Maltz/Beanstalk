@@ -4,11 +4,26 @@ services:
     runtime: python
     plan: free
     buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    # --proxy-headers: Render terminates HTTPS in front of the app, so this
+    # makes the app see https:// URLs (needed for the Google redirect).
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips '*'
+    healthCheckPath: /healthz
     envVars:
       - key: PYTHON_VERSION
         value: 3.13.2
       - key: GEMINI_API_KEY
         sync: false
-      - key: SITE_PASSWORD
+      - key: GOOGLE_CLIENT_ID
         sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      # e.g. https://beanstalk-xxxx.onrender.com (no trailing slash)
+      - key: PUBLIC_URL
+        sync: false
+      # Postgres connection string (Neon, Render Postgres, ...).
+      - key: DATABASE_URL
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: BOOKS_PER_DAY
+        value: "5"

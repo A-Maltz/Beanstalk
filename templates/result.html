@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="/static/style.css?v={{ static_version }}">
 </head>
 <body>
+    {% include "_account.html" %}
     <header class="hero hero-small">
         <div class="hero-inner">
             <span class="hero-badge">📖 Once upon a time...</span>
@@ -122,6 +123,10 @@
 
         <div class="again">
             <a class="btn btn-ghost btn-big" href="/">🌱 Make another book</a>
+            <form action="/book/{{ book_id }}/delete" method="post"
+                  onsubmit="return confirm('Delete this book and the photo it was made from? This can't be undone.');">
+                <button class="btn btn-ghost btn-danger" type="submit">🗑 Delete this book</button>
+            </form>
         </div>
     </main>
 

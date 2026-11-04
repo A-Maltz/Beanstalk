@@ -894,3 +894,300 @@ img {
 .login-card .legend {
     margin-bottom: 0;
 }
+
+/* ---------- Account bar (every signed-in page) ---------- */
+
+.account-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.5rem 1rem;
+    background: #fff;
+    border-bottom: 1px solid var(--line);
+    font-size: 0.95rem;
+}
+
+.account-home {
+    font-family: "Fredoka", system-ui, sans-serif;
+    font-weight: 600;
+    color: var(--green-dark);
+    text-decoration: none;
+    margin-right: auto;
+}
+
+.account-who {
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+}
+
+.account-bar form {
+    display: contents;
+}
+
+.account-out {
+    font: inherit;
+    background: none;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 0.2rem 0.8rem;
+    color: var(--ink);
+    cursor: pointer;
+}
+
+.account-out:hover {
+    background: var(--green-soft);
+}
+
+/* ---------- Sign in ---------- */
+
+.btn-google {
+    background: #fff;
+    color: #1f1f1f;
+    border: 1px solid #c8c3b6;
+    gap: 0.6rem;
+    text-decoration: none;
+    justify-content: center;
+}
+
+.btn-google:hover {
+    background: #f6f4ee;
+}
+
+.login-note {
+    text-align: center;
+    margin: 0;
+}
+
+.btn-danger {
+    color: var(--danger);
+}
+
+.btn-danger:hover {
+    background: var(--danger-soft);
+}
+
+.books-left {
+    text-align: center;
+    margin: -0.5rem 0 0;
+}
+
+/* ---------- Bookshelf on the home page ---------- */
+
+.shelf {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 0.9rem;
+}
+
+.shelf-book {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    color: inherit;
+    text-decoration: none;
+}
+
+.shelf-book img,
+.shelf-blank {
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    object-fit: cover;
+    border-radius: 10px;
+    background: var(--green-soft);
+    box-shadow: var(--shadow);
+}
+
+.shelf-blank {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 2rem;
+}
+
+.shelf-book:hover img {
+    outline: 3px solid #9ed39f;
+}
+
+.shelf-name {
+    font-family: "Fredoka", system-ui, sans-serif;
+    font-weight: 600;
+}
+
+.shelf-meta {
+    font-size: 0.85rem;
+    color: var(--muted);
+}
+
+/* ---------- Progress page: one row per picture ---------- */
+
+.overall {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    margin-bottom: 1.25rem;
+}
+
+.overall-label {
+    margin: 0;
+    font-family: "Fredoka", system-ui, sans-serif;
+    font-size: 1.25rem;
+    font-weight: 500;
+}
+
+.progress-wide {
+    width: 100%;
+    height: 14px;
+    margin-top: 0.5rem;
+}
+
+.steps {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.step-row {
+    display: flex;
+    gap: 0.85rem;
+    align-items: center;
+    padding: 0.6rem;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+}
+
+.step-thumb {
+    flex: 0 0 72px;
+    height: 54px;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #f2eee4;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.step-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    animation: pop-in 0.35s ease-out;
+}
+
+@keyframes pop-in {
+    from { opacity: 0; transform: scale(0.9); }
+}
+
+.step-icon::before {
+    font-size: 1.4rem;
+    content: "⏳";
+}
+
+.is-drawing .step-icon::before,
+.is-checking .step-icon::before {
+    content: "🖌️";
+    display: inline-block;
+    animation: grow 1.6s ease-in-out infinite;
+}
+
+.is-error .step-icon::before {
+    content: "🥀";
+}
+
+.step-main {
+    flex: 1;
+    min-width: 0;
+}
+
+.step-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+    align-items: baseline;
+}
+
+.step-label {
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+}
+
+.step-state {
+    flex: none;
+    font-size: 0.85rem;
+    color: var(--muted);
+}
+
+.is-done .step-state {
+    color: var(--green-dark);
+    font-weight: 700;
+}
+
+.is-error .step-state {
+    color: var(--danger);
+    font-weight: 700;
+}
+
+.progress-step {
+    width: 100%;
+    height: 8px;
+    margin-top: 0.35rem;
+}
+
+.progress-step .progress-bar {
+    transition: width 0.5s linear;
+}
+
+.is-pending .progress-step .progress-bar {
+    width: 0;
+}
+
+.is-error .progress-step .progress-bar {
+    background: var(--danger);
+}
+
+.step-error {
+    margin: 0.3rem 0 0;
+    font-size: 0.85rem;
+    color: var(--danger);
+}
+
+@media (max-width: 480px) {
+    .step-thumb {
+        flex-basis: 56px;
+        height: 42px;
+    }
+    .account-who {
+        display: none;
+    }
+}
+
+/* ---------- Privacy policy ---------- */
+
+.policy h2 {
+    font-size: 1.2rem;
+    margin: 1.25rem 0 0.4rem;
+}
+
+.policy ul {
+    padding-left: 1.2rem;
+    margin: 0;
+}
+
+.policy li + li {
+    margin-top: 0.4rem;
+}
+
+.policy a {
+    color: var(--green-dark);
+}

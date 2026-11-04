@@ -28,6 +28,7 @@ blocked again.
 
 import json
 import os
+import random
 import time
 from io import BytesIO
 
@@ -90,6 +91,9 @@ RETRY_WAIT_SECONDS = 4  # Doubled after each failed attempt.
 # FAKE_IMAGES=1 (in .env, never on Render) swaps every Gemini call for a
 # placeholder picture, so the app can be clicked through for free.
 FAKE_IMAGES = os.environ.get("FAKE_IMAGES") == "1"
+# Seconds each fake picture takes (plus up to half again at random), so the
+# progress page and parallel drawing can be watched in test mode.
+FAKE_SECONDS = float(os.environ.get("FAKE_SECONDS", "4"))
 
 _client: genai.Client | None = None
 
@@ -137,6 +141,7 @@ def _call_model(
 ) -> tuple[str, bytes]:
     """Send one prompt + reference images, return (mime_type, image_bytes)."""
     if FAKE_IMAGES:
+        time.sleep(FAKE_SECONDS * random.uniform(1, 1.5))
         return _placeholder(aspect_ratio)
     response = _generate(
         MODEL,

@@ -6,3 +6,8 @@ google-genai==2.31.0
 python-dotenv==1.2.4
 Pillow==13.0.0
 reportlab==4.4.10
+Authlib==1.9.4
+httpx==0.28.1
+itsdangerous==2.2.0
+SQLAlchemy==2.1.8
+psycopg[binary]==3.3.8

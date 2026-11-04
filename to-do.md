@@ -1,6 +1,36 @@
 # To do
 
-What still needs work in this build (3 of 20 pages: storyboard, prompts, PDF).
+What still needs work in this build (3 of 20 pages: storyboard, prompts, PDF,
+Google sign-in, saved books, per-picture progress).
+
+## Feedback (in progress)
+
+- [ ] Run the real survey: 10 people on CloudResearch Connect
+  (`feedback/survey.md` has the questions and the fee-waiver ticket text).
+- [ ] Run the 10 AI personas on the same book: `python feedback/ai_feedback.py
+  --pdf <book.pdf> --photo <photo.jpg>`.
+- [ ] Compare the two sets (table in `feedback/survey.md`), publish the link.
+- [ ] Use the feedback before calling any version final.
+
+## Accounts and storage
+
+- **Sign in with Google** (Authlib, OpenID Connect; only name + email are
+  requested). Each user only sees their own books. The OAuth consent screen
+  must be **published** (not "Testing"), or only listed test users can sign in.
+- **Books are saved in Postgres** (`db.py`): user, About Me answers, style,
+  photo, reference, and every page image (JPEG) with its text layout. Locally
+  it's a SQLite file. Images in the database are fine for a class demo
+  (about 1.5 MB per book), but at scale they belong in object storage (S3/R2)
+  with only keys in the database.
+- **The uploaded photo is kept** so pages can be redrawn later. Users can
+  delete a book (and its photo) from the book page. There's no automatic
+  expiry yet; decide on a retention period before real users.
+- **Books per day are capped** (`BOOKS_PER_DAY`, default 5) so one account
+  can't run up the Gemini bill. Redraws and edits aren't capped yet.
+- **Logging:** one line per request plus generation timings on stdout
+  (Render's Logs tab), and an `events` table (sign-ins, books started and
+  finished, page errors, redraws, edits, downloads). There's no admin page to
+  read the events table yet; query it directly.
 
 ## Image quality
 
@@ -58,12 +88,18 @@ What still needs work in this build (3 of 20 pages: storyboard, prompts, PDF).
 
 ## App
 
-- **Books are kept in memory only.** A Render restart or redeploy (and the free
-  plan's sleep) loses every book, so the PDF link stops working. Move images to
-  disk or object storage before scaling past a demo.
-- **Generation runs inside the request** (1 reference + 3 pages in parallel,
-  about 30-60 s). At 20 pages this needs a background job and a progress page,
-  and rate limits will start to matter.
+- **Generation runs as a background task** in the web process: the reference
+  first, then the cover and pages in parallel threads, 1 s apart. The progress
+  page polls every 1.5 s and shows one row per picture (waiting, drawing,
+  checking, done, failed) with its thumbnail as soon as it's done. A drawing
+  bar fills toward 85% over the usual time, since Gemini doesn't report
+  progress within one image. A restart mid-book marks the unfinished pages
+  as failed (Redraw fixes them). At 20 pages this should move to a real job
+  queue, and the parallel calls will hit rate limits: cap concurrency.
+- **Redraw and edit still run inside the request** (10-20 s with a spinner).
+  They should use the same background job and progress rows.
+- **Render's free plan sleeps** after 15 minutes idle; the first visit after
+  that takes ~30-60 s to wake. Saved books are unaffected.
 - **Retries are basic.** Rate-limit and server-busy errors are retried up to
   3 times (waiting 4 s, then 8 s), and calls start 1 s apart. That hasn't been
   tested against a real rate limit; on the free tier a busy minute may still
@@ -82,9 +118,9 @@ What still needs work in this build (3 of 20 pages: storyboard, prompts, PDF).
   `BUILD_PAGES` builds it, but the page-3 garden and page-4 garden should
   match. Consider passing page 3's image as a second reference for page 4.
 - PDF has no page numbers yet.
-- **The PDF is built in memory on request.** It's now JPEG-compressed (the
-  earlier real downloads were 9-10 MB) and cached until a page changes, but the
-  first download on Render's free plan still waits on a slow CPU.
+- **The PDF is built on request** from the saved pages and cached in memory
+  (last 4 books) until a page changes. The first download after a restart
+  still waits on Render's slow free CPU.
 - **The cover adds a 5th image call** (reference + cover + 3 pages), which
   makes rate-limit failures more likely. The cover
   prompt also hasn't been run for real yet: check that the sky stays clear

@@ -1,0 +1,7 @@
+<nav class="account-bar" aria-label="Account">
+    <a class="account-home" href="/">🌱 My books</a>
+    <span class="account-who" title="{{ account.email }}">{{ account.name }}</span>
+    <form action="/logout" method="post">
+        <button class="account-out" type="submit">Sign out</button>
+    </form>
+</nav>

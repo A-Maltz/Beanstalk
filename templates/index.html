@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="/static/style.css?v={{ static_version }}">
 </head>
 <body>
+    {% include "_account.html" %}
     <header class="hero">
         <div class="hero-inner">
             <span class="hero-badge">📖 A picture book starring your child</span>
@@ -25,6 +26,27 @@
             <strong>Oops, the magic beans fizzled.</strong>
             <span>{{ error }}</span>
         </div>
+        {% endif %}
+
+        {% if my_books %}
+        <section class="card shelf-card">
+            <h2>📚 Your books</h2>
+            <ul class="shelf">
+                {% for b in my_books %}
+                <li>
+                    <a class="shelf-book" href="/book/{{ b.id }}">
+                        {% if b.cover %}<img src="{{ b.cover }}" alt="" loading="lazy">
+                        {% elif b.portrait %}<img src="{{ b.portrait }}" alt="" loading="lazy">
+                        {% else %}<span class="shelf-blank" aria-hidden="true">{% if b.status == "generating" %}🌱{% else %}📖{% endif %}</span>{% endif %}
+                        <span class="shelf-name">{{ b.name }}</span>
+                        <span class="shelf-meta">
+                            {% if b.status == "generating" %}Drawing now...{% elif b.status == "failed" %}Didn't draw{% else %}{{ b.style }} · {{ b.created }}{% endif %}
+                        </span>
+                    </a>
+                </li>
+                {% endfor %}
+            </ul>
+        </section>
         {% endif %}
 
         <form action="/generate" method="post" enctype="multipart/form-data">
@@ -115,15 +137,21 @@
                 </div>
             </section>
 
+            {% if books_left > 0 %}
             <button type="submit" id="generate-btn" class="btn btn-primary btn-big">✨ Make my book</button>
+            <p class="hint books-left">{{ books_left }} of {{ books_per_day }} books left today.</p>
+            {% else %}
+            <button type="button" class="btn btn-primary btn-big" disabled>✨ Make my book</button>
+            <p class="hint books-left">You've made {{ books_per_day }} books today. Come back tomorrow for more.</p>
+            {% endif %}
         </form>
     </main>
 
     <div id="loading" class="loading" hidden>
         <div class="sprout" aria-hidden="true">🌱</div>
-        <p id="loading-message">Drawing Jack...</p>
-        <p class="loading-hint">This usually takes 30-60 seconds.</p>
-        <div class="progress"><div class="progress-bar"></div></div>
+        <p id="loading-message">Planting the beans...</p>
+        <p class="loading-hint">Uploading your photo.</p>
+        <div class="progress"><div class="progress-bar progress-manual is-waiting"></div></div>
     </div>
 
     <script>
@@ -231,37 +259,23 @@
         const aboutCount = document.getElementById("about-count");
         about.addEventListener("input", () => { aboutCount.textContent = about.value.length; });
 
-        // Loading screen while the server generates the book. The
-        // messages are just timed guesses at which step it's on.
-        const form = document.querySelector("form");
+        // Brief overlay while the photo uploads; the server then hands off
+        // to the progress page, which shows each picture as it's drawn.
+        const form = document.querySelector("form[action='/generate']");
         const loading = document.getElementById("loading");
-        const loadingMessage = document.getElementById("loading-message");
         const generateBtn = document.getElementById("generate-btn");
-        const steps = [
-            [0, "Drawing Jack..."],
-            [12000, "Emptying the cupboard..."],
-            [22000, "Trading Milky-White for beans..."],
-            [34000, "Out the window they go..."],
-            [48000, "Binding the book..."],
-        ];
-        let stepTimers = [];
 
         form.addEventListener("submit", () => {
             stopCamera();
-            generateBtn.disabled = true;
+            if (generateBtn) generateBtn.disabled = true;
             loading.hidden = false;
-            stepTimers = steps.map(([delay, text]) =>
-                setTimeout(() => { loadingMessage.textContent = text; }, delay)
-            );
         });
 
         // If the user comes back with the browser's Back button, the page can
         // be restored from cache with the loading screen still showing.
         window.addEventListener("pageshow", () => {
-            stepTimers.forEach(clearTimeout);
             loading.hidden = true;
-            generateBtn.disabled = false;
-            loadingMessage.textContent = steps[0][1];
+            if (generateBtn) generateBtn.disabled = false;
         });
     </script>
 </body>
