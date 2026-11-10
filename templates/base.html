@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}Beanstalk Me{% endblock %}</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/style.css?v={{ static_version }}">
+</head>
+<body class="{% block body_class %}{% endblock %}">
+    {% if account %}
+    <header class="topbar">
+        <a class="brand" href="/">Beanstalk Me</a>
+        <nav class="topnav" aria-label="Main">
+            <a href="/#make" {% if nav == "make" %}aria-current="page"{% endif %}>Make a book</a>
+            <a href="/#shelf" {% if nav == "shelf" %}aria-current="page"{% endif %}>My books</a>
+            <a href="/wallet" class="balance-pill" {% if nav == "wallet" %}aria-current="page"{% endif %} title="Your balance">
+                Wallet <strong>{{ account.balance | dollars }}</strong>
+            </a>
+            <a href="/costs" {% if nav == "costs" %}aria-current="page"{% endif %}>Costs</a>
+        </nav>
+        <form class="signout" action="/logout" method="post">
+            <span class="who" title="{{ account.email }}">{{ account.name }}</span>
+            <button type="submit" class="link-button">Sign out</button>
+        </form>
+    </header>
+    {% endif %}
+    {% if fake_images %}<p class="test-strip">Test mode: placeholder pictures, no Gemini calls.</p>{% endif %}
+    {% block content %}{% endblock %}
+    <footer class="footer">
+        <a href="/privacy">Privacy</a> · Payments are Stripe test mode: no real money moves.
+    </footer>
+    {% block scripts %}{% endblock %}
+</body>
+</html>

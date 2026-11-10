@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% set nav = "costs" %}
+{% block title %}What a book costs{% endblock %}
+{% block content %}
+<main class="page">
+    <div class="page-head">
+        <h1>What a book costs to make</h1>
+        <p>Every Gemini call is logged with its token counts: the hero drawing, each page, every redraw, every picture check, and failed calls too. Below is the average across all finished books, next to the ${{ "%.2f" | format(price) }} we charge.</p>
+    </div>
+
+    {% if any_fake %}<div class="alert alert-warn">Some of these books were made in test mode, with placeholder pictures. Their calls are logged at typical real token counts, so the numbers are estimates.</div>{% endif %}
+
+    <div class="stat-row">
+        <div class="stat">
+            <div class="stat-label">Average cost per book</div>
+            <div class="stat-value">${{ "%.3f" | format(average) }}</div>
+            <div class="small muted">over {{ books_counted }} finished book{{ "s" if books_counted != 1 }}</div>
+        </div>
+        <div class="stat">
+            <div class="stat-label">We charge</div>
+            <div class="stat-value">${{ "%.2f" | format(price) }}</div>
+        </div>
+        <div class="stat">
+            <div class="stat-label">Margin per book</div>
+            <div class="stat-value {% if margin >= 0 %}good{% else %}bad{% endif %}">{% if margin < 0 %}-{% endif %}${{ "%.3f" | format(margin | abs) }}</div>
+            <div class="small muted">before Stripe fees and hosting</div>
+        </div>
+    </div>
+
+    <div class="section-title"><h2>Where the money goes</h2><span class="muted small">per book, on average</span></div>
+    <div class="card table-wrap">
+        {% if breakdown %}
+        <table>
+            <thead><tr><th>Call</th><th class="num">Calls</th><th class="num">Cost</th></tr></thead>
+            <tbody>
+            {% for row in breakdown %}
+            <tr><td>{{ row.purpose }}</td><td class="num">{{ "%.1f" | format(row.calls) }}</td><td class="num">${{ "%.4f" | format(row.dollars) }}</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        {% else %}<p class="muted" style="margin:0">No finished books yet.</p>{% endif %}
+    </div>
+
+    <div class="section-title"><h2>Your books</h2></div>
+    <div class="card table-wrap">
+        {% if my_rows %}
+        <table>
+            <thead><tr><th>Book</th><th>Made</th><th class="num">Calls</th><th class="num">Cost</th></tr></thead>
+            <tbody>
+            {% for r in my_rows %}
+            <tr>
+                <td><a href="/book/{{ r.id }}">{{ r.name }}</a>{% if r.fake %} <span class="badge badge-warn">test mode</span>{% endif %}</td>
+                <td>{{ r.created.strftime("%b") }} {{ r.created.day }}</td>
+                <td class="num">{{ r.calls }}</td>
+                <td class="num">${{ "%.3f" | format(r.total) }}</td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        {% else %}<p class="muted" style="margin:0">You haven't finished a book yet.</p>{% endif %}
+    </div>
+
+    <p class="small muted">Rates used (dollars per million tokens: input / text output / image output):
+        {% for model, r in rates.items() %}{{ model }} {{ r[0] }} / {{ r[1] }} / {{ r[2] }}{% if not loop.last %}; {% endif %}{% endfor %}.
+        They're estimates set in <code>pricing.py</code>; Google's pricing page is the authority. The one-time cost of drawing the story scenes isn't included.</p>
+</main>
+{% endblock %}

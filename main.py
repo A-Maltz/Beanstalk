@@ -4,11 +4,8 @@ import os
 import secrets
 import time
 import uuid
-from collections import OrderedDict
-from dataclasses import dataclass
 from datetime import timedelta
 from io import BytesIO
-from pathlib import Path
 from urllib.parse import quote
 
 from dotenv import load_dotenv
@@ -20,15 +17,17 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
-from PIL import Image
 from sqlalchemy import select
 from starlette.middleware.sessions import SessionMiddleware
 
-import book
 import db
 import imagegen
-from story import COVER, DEFAULT_STYLE, STYLES, pages_to_build
+import pipeline
+import pricing
+import template
+import ui
+import wallet
+from stories import DEFAULT_STORY, PRONOUNS, STORIES, STYLE
 
 # ---------- Logging ----------
 #
@@ -49,18 +48,16 @@ logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     db.init()
-    _recover_interrupted()
+    imagegen.CALL_LOG = db.record_call
+    pipeline.recover()
     log.info("Started: database=%s fake_images=%s", db.DATABASE_URL.split("://")[0], imagegen.FAKE_IMAGES)
     yield
 
 
 app = FastAPI(lifespan=lifespan)
 app.mount("/static", StaticFiles(directory="static"), name="static")
-templates = Jinja2Templates(directory="templates")
-# Appended to the stylesheet URL so browsers fetch the new CSS after a deploy
-# instead of reusing a cached copy.
-templates.env.globals["static_version"] = int(Path("static/style.css").stat().st_mtime)
-templates.env.globals["fake_images"] = imagegen.FAKE_IMAGES
+app.include_router(wallet.router)
+templates = ui.templates
 
 # ---------- Sign in with Google ----------
 #
@@ -75,7 +72,7 @@ templates.env.globals["fake_images"] = imagegen.FAKE_IMAGES
 
 GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "")
 GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "")
-PUBLIC_URL = os.environ.get("PUBLIC_URL", "").rstrip("/")
+PUBLIC_URL = ui.public_url()
 DEV_LOGIN = os.environ.get("DEV_LOGIN") == "1"
 SESSION_SECRET = os.environ.get("SESSION_SECRET") or secrets.token_hex(32)
 SESSION_DAYS = 30
@@ -95,8 +92,9 @@ oauth.register(
     client_kwargs={"scope": "openid email profile"},
 )
 
-# Books one user may start per day. Each is ~6 image calls.
-BOOKS_PER_DAY = int(os.environ.get("BOOKS_PER_DAY", "5"))
+# Books one user may start per day, on top of the $0.99 each costs: a cap
+# on how fast one account can spend Gemini money.
+BOOKS_PER_DAY = int(os.environ.get("BOOKS_PER_DAY", "10"))
 
 
 def _safe_next(target: str) -> str:
@@ -125,7 +123,7 @@ async def require_login(request: Request, call_next):
         response = await call_next(request)
 
     if not path.startswith("/static/"):
-        quiet = path.endswith("/status") or "/art/" in path or path == "/healthz"
+        quiet = path.endswith("/status") or "/art/" in path or "/thumb/" in path or path == "/healthz"
         log.log(
             logging.DEBUG if quiet else logging.INFO,
             "%s %s -> %s %.0fms user=%s",
@@ -224,72 +222,19 @@ def logout(request: Request):
     return RedirectResponse("/login", status_code=303)
 
 
-def _account(request: Request) -> dict:
-    return {"name": request.session.get("name", ""), "email": request.session.get("email", "")}
-
 
 # ---------- The form ----------
 
-# Customization groups shown on the form. Each option maps a short label
-# (what the user sees and submits) to the phrase inserted into the prompt.
-# The first choice is the default. Only these exact labels are accepted.
-# These shape the one reference image, so they apply to every page.
-CHARACTER_OPTIONS = [
-    {
-        "name": "outfit",
-        "label": "Outfit",
-        "choices": {
-            "Farm clothes": "a simple rust-red linen tunic, brown trousers, a rope belt and worn leather boots",
-            "Knight": "shining knight's armor with a small blue tunic over it",
-            "Royalty": "an elegant royal outfit with a small golden crown",
-            "Wizard": "a flowing starry wizard's robe",
-            "Explorer": "a rugged explorer's outfit with boots and a rope coiled at the hip",
-            "My own clothes": "the same clothes they are wearing in the photo",
-        },
-    },
-    {
-        "name": "accessory",
-        "label": "Accessory",
-        "choices": {
-            "None": "",
-            "Feathered hat": "a jaunty hat with a feather",
-            "Cape": "a flowing cape",
-            "Satchel": "a leather satchel bag",
-            "Flower crown": "a crown of wildflowers",
-            "Scarf": "a cozy knitted scarf",
-        },
-    },
-]
-
-# Max lengths for the About Me fields.
 ABOUT_LIMITS = {"name": 40, "age": 10, "favorites": 120, "about": 300}
 EDIT_MAX = 200
+# Rough seconds one picture takes, only to animate a drawing bar between
+# polls. The bar never claims done until the picture really is.
+EXPECTED_SECONDS = 4 if imagegen.FAKE_IMAGES else 18
 
-PDF_FILENAME = "JackAndTheBeanstalk.pdf"
-
-# Seconds between starting each page's image call, so they don't all hit
-# Gemini's per-minute rate limit in the same instant.
-STAGGER_SECONDS = 1.0
-
-# Rough seconds one picture takes, used only to animate each row's bar while
-# it draws. The bar never claims done until the picture really is.
-EXPECTED_SECONDS = 4 if imagegen.FAKE_IMAGES else 25
-
-# Stored pictures are JPEG: a fifth the size of the model's PNGs, and the PDF
-# re-encodes to JPEG anyway.
-JPEG_QUALITY = 92
-
-
-def _pick(group: dict, submitted: str | None) -> str:
-    """Return the prompt phrase, falling back to the default choice."""
-    choices = group["choices"]
-    label = submitted if submitted in choices else next(iter(choices))
-    return choices[label]
-
-
-def _specs() -> list:
-    """What each art slot depicts: the cover, then the storyboard pages."""
-    return [COVER, *pages_to_build()]
+STORY_CHOICES = [
+    {"key": "jack", "title": STORIES["jack"].title, "icon": "🌱", "blurb": "Magic beans, a giant and a hen that lays golden eggs."},
+    {"key": "red", "title": STORIES["red"].title, "icon": "🧺", "blurb": "A red cape, a basket for Grandma and a very sly wolf."},
+]
 
 
 def _shrink_photo(photo_bytes: bytes) -> bytes:
@@ -298,173 +243,104 @@ def _shrink_photo(photo_bytes: bytes) -> bytes:
     return out.getvalue()
 
 
-def _jpeg(data: bytes) -> bytes:
-    out = BytesIO()
-    Image.open(BytesIO(data)).convert("RGB").save(out, "JPEG", quality=JPEG_QUALITY)
-    return out.getvalue()
-
-
-def _form_context(request: Request, **extra) -> dict:
-    return {
-        "styles": STYLES,
-        "character_options": CHARACTER_OPTIONS,
-        "about_limits": ABOUT_LIMITS,
-        "account": _account(request),
-        "my_books": _my_books(_user_id(request)),
-        "books_left": max(0, BOOKS_PER_DAY - _books_today(_user_id(request))),
-        "books_per_day": BOOKS_PER_DAY,
-        **extra,
-    }
-
-
 def _books_today(user_id: int) -> int:
     return db.books_started_since(user_id, db.now() - timedelta(days=1))
 
 
-def _my_books(user_id: int) -> list[dict]:
-    """The user's books, newest first, for the shelf on the home page."""
+def _stamp(when) -> int:
+    return int(when.timestamp()) if when else 0
+
+
+def _shelf(user_id: int) -> list[dict]:
+    """The user's books, newest first."""
     with db.session() as s:
-        rows = s.scalars(
-            select(db.Book).where(db.Book.user_id == user_id).order_by(db.Book.created_at.desc())
+        rows = s.execute(
+            select(db.Book.id, db.Book.about, db.Book.story, db.Book.status, db.Book.created_at,
+                   db.Book.pdf.is_not(None))
+            .where(db.Book.user_id == user_id).order_by(db.Book.created_at.desc())
         ).all()
-        shelf = []
-        for row in rows:
-            cover = next((p for p in row.pages if p.number == 0), None)
-            shelf.append({
-                "id": row.id,
-                "name": row.about.get("name", ""),
-                "style": row.style_label,
-                "created": f"{row.created_at:%b} {row.created_at.day}",
-                "status": row.status,
-                "cover": f"/book/{row.id}/art/0?v={_version(cover)}" if cover and cover.data else None,
-                "portrait": f"/book/{row.id}/reference" if row.reference_data else None,
-            })
-        return shelf
+        firsts = dict(s.execute(
+            select(db.PageArt.book_id, db.PageArt.finished_at).where(
+                db.PageArt.book_id.in_([r[0] for r in rows]), db.PageArt.number == 1,
+                db.PageArt.thumb.is_not(None))
+        ).all())
+    shelf = []
+    for book_id, about, story, status, created, has_pdf in rows:
+        shelf.append({
+            "id": book_id,
+            "name": about.get("name", ""),
+            "story": STORIES[story].title if story in STORIES else "An older book",
+            "created": f"{created:%b} {created.day}",
+            "status": status,
+            "pdf": has_pdf,
+            "thumb": f"/book/{book_id}/thumb/1?v={_stamp(firsts[book_id])}" if book_id in firsts else None,
+        })
+    return shelf
 
 
-def _version(page: db.PageArt | None) -> int:
-    """Changes whenever a page is redrawn, so browsers drop the cached copy."""
-    return int(page.finished_at.timestamp()) if page and page.finished_at else 0
-
-
-# ---------- Drawing ----------
-
-
-@dataclass
-class Job:
-    """What every picture of one book is drawn from, loaded once."""
-
-    book_id: str
-    user_id: int
-    name: str
-    style: str
-    photo: bytes
-    reference: bytes
-
-
-def _job(row: db.Book) -> Job:
-    return Job(row.id, row.user_id, row.about["name"], row.style_text, row.photo, row.reference_data)
-
-
-async def _inspect(data: bytes) -> dict:
-    try:
-        return await asyncio.to_thread(imagegen.inspect_page, data)
-    except Exception:
-        log.exception("Page inspection failed")
-        # Couldn't tell: no obstacles known, no checks possible.
-        return {"faces": [], "text": [], "beans": None}
-
-
-def _problems(spec, seen: dict) -> list[str]:
-    """What's wrong with a drawn page, in words for the person reading it."""
-    problems = []
-    if seen["text"]:
-        problems.append(
-            "The picture has lettering drawn into it, which can clash with the "
-            "story text. Redraw the page to try again."
-        )
-    if spec.beans and seen["beans"] is not None and seen["beans"] != spec.beans:
-        problems.append(
-            f"This picture seems to show {seen['beans']} beans, but the story "
-            f"says {spec.beans}. Redraw the page to try again."
-        )
-    return problems
-
-
-def _art(job: Job, spec, data: bytes, seen: dict) -> dict:
-    """A drawn page plus where its text goes - clear of faces and of any
-    lettering the model drew - and anything still wrong with it."""
-    obstacles = seen["faces"] + seen["text"]
+def _form_context(request: Request, **extra) -> dict:
+    uid = ui.user_id(request)
+    account = ui.account(request)
     return {
-        "mime": "image/jpeg",
-        "data": _jpeg(data),
-        "layout": book.layout(spec, job.name, obstacles),
-        "warnings": _problems(spec, seen),
+        "stories": STORY_CHOICES,
+        "about_limits": ABOUT_LIMITS,
+        "account": account,
+        "my_books": _shelf(uid),
+        "price": pricing.BOOK_PRICE_CENTS,
+        "can_afford": account["balance"] >= pricing.BOOK_PRICE_CENTS,
+        "books_left": max(0, BOOKS_PER_DAY - _books_today(uid)),
+        "books_per_day": BOOKS_PER_DAY,
+        "stories_ready": {key: len(pipeline.scenes(key)) == 20 for key in STORIES},
+        **extra,
     }
 
 
-def _set_status(book_id: str, number: int, status: str) -> None:
-    with db.session() as s:
-        page = s.scalar(select(db.PageArt).where(db.PageArt.book_id == book_id, db.PageArt.number == number))
-        page.status = status
-        if status == "drawing":
-            page.started_at, page.error = db.now(), ""
-        s.commit()
+@app.get("/", response_class=HTMLResponse)
+def index(request: Request):
+    return templates.TemplateResponse(request, "index.html", _form_context(request))
 
 
-def _save_art(book_id: str, number: int, art: dict) -> None:
-    """Store a finished (or failed) picture. A failed redraw or edit keeps the
-    picture that was already there and just shows the error beside it."""
-    with db.session() as s:
-        page = s.scalar(select(db.PageArt).where(db.PageArt.book_id == book_id, db.PageArt.number == number))
-        if "data" in art:
-            page.mime, page.data, page.layout = art["mime"], art["data"], art["layout"]
-            page.warnings = art.get("warnings", [])
-        page.error = art.get("error", "")
-        page.status = "done" if page.data else "error"
-        page.finished_at = db.now()
-        s.commit()
-    _PDF_CACHE.pop(book_id, None)
+@app.post("/generate")
+async def generate(request: Request, photo: UploadFile, name: str = Form(...)):
+    uid = ui.user_id(request)
+    form = await request.form()
+    story = str(form.get("story", DEFAULT_STORY))
+    story = story if story in STORIES else DEFAULT_STORY
+    pronoun = str(form.get("pronoun", "they"))
+    pronoun = pronoun if pronoun in PRONOUNS else "they"
+    about = {key: str(form.get(key, "")).strip()[:limit] for key, limit in ABOUT_LIMITS.items()}
 
+    def again(message: str, code: int = 400):
+        return templates.TemplateResponse(request, "index.html", _form_context(request, error=message),
+                                          status_code=code)
 
-async def _render(job: Job, spec, delay: float = 0) -> dict:
-    """Draw a page. If it breaks the story (wrong bean count) or has lettering
-    in it, draw it once more and keep whichever came out better."""
-    await asyncio.sleep(delay)
-    await asyncio.to_thread(_set_status, job.book_id, spec.number, "drawing")
-    started = time.perf_counter()
-    best = None
-    for attempt in range(2):
-        try:
-            _, data = await asyncio.to_thread(
-                imagegen.render_page, job.reference, job.photo, spec, job.style
-            )
-        except Exception as exc:
-            log.warning("book=%s page=%s draw failed: %s", job.book_id, spec.number, exc)
-            if best is None:
-                db.record("page_error", user_id=job.user_id, book_id=job.book_id, detail=f"page {spec.number}: {exc}")
-                return {"error": str(exc)}
-            break
-        await asyncio.to_thread(_set_status, job.book_id, spec.number, "checking")
-        seen = await _inspect(data)
-        problems = _problems(spec, seen)
-        if best is None or len(problems) < len(best[2]):
-            best = (data, seen, problems)
-        if not problems:
-            break
-        log.info("book=%s page=%s attempt %s problems: %s", job.book_id, spec.number, attempt + 1, problems)
-    data, seen, _ = best
-    log.info("book=%s page=%s drawn in %.1fs", job.book_id, spec.number, time.perf_counter() - started)
-    return _art(job, spec, data, seen)
-
-
-async def _draw_slot(job: Job, spec, delay: float = 0) -> None:
+    if not about["name"]:
+        return again("Please tell us the child's name.")
+    if _books_today(uid) >= BOOKS_PER_DAY:
+        return again(f"You've made {BOOKS_PER_DAY} books today. Come back tomorrow for more.", 429)
+    if len(pipeline.scenes(story)) < 20:
+        return again("That story isn't ready yet. Please pick the other one.", 503)
     try:
-        art = await _render(job, spec, delay)
-    except Exception as exc:  # Anything unexpected still ends the row.
-        log.exception("book=%s page=%s crashed", job.book_id, spec.number)
-        art = {"error": f"Something went wrong drawing this page: {exc}"}
-    await asyncio.to_thread(_save_art, job.book_id, spec.number, art)
+        photo_bytes = _shrink_photo(await photo.read())
+    except Exception:
+        return again("That file doesn't look like a photo we can read.")
+
+    book_id = uuid.uuid4().hex
+    with db.session() as s:
+        # Check and charge in the same transaction that creates the book.
+        if db.balance_cents(s, uid) < pricing.BOOK_PRICE_CENTS:
+            return RedirectResponse("/wallet?msg=low", status_code=303)
+        s.add(db.Book(
+            id=book_id, user_id=uid, about=about, story=story, pronoun=pronoun, stage="hero",
+            style_label="house", style_text=STYLE, photo=photo_bytes,
+            pages=[db.PageArt(number=n) for n in range(1, 21)],
+        ))
+        wallet.charge_book(s, uid, book_id)
+        s.commit()
+    log.info("book=%s started by user=%s story=%s", book_id, uid, story)
+    db.record("book_started", user_id=uid, book_id=book_id, detail=story)
+    _spawn(pipeline.build(book_id))
+    return RedirectResponse(f"/book/{book_id}", status_code=303)
 
 
 # Background jobs are kept here so they aren't garbage collected mid-run.
@@ -477,90 +353,7 @@ def _spawn(coro) -> None:
     task.add_done_callback(_TASKS.discard)
 
 
-def _set_reference(book_id: str, **fields) -> None:
-    with db.session() as s:
-        row = s.get(db.Book, book_id)
-        for key, value in fields.items():
-            setattr(row, key, value)
-        s.commit()
-
-
-async def _build_book(book_id: str) -> None:
-    """Draw a whole book in the background: the character reference first
-    (every page copies it), then the cover and all pages side by side, each
-    on its own thread. Every finished picture is saved as soon as it's done,
-    which is what the progress page shows."""
-    started = time.perf_counter()
-    with db.session() as s:
-        row = s.get(db.Book, book_id)
-        user_id, photo, style = row.user_id, row.photo, row.style_text
-        outfit, accessory = row.outfit, row.accessory
-
-    await asyncio.to_thread(_set_reference, book_id, reference_status="drawing")
-    try:
-        mime, reference = await asyncio.to_thread(
-            imagegen.make_reference, photo, style, outfit=outfit, accessory=accessory
-        )
-    except Exception as exc:
-        log.warning("book=%s reference failed: %s", book_id, exc)
-        message = f"Jack couldn't be drawn from this photo: {exc}"
-        await asyncio.to_thread(_fail_book, book_id, message)
-        db.record("book_failed", user_id=user_id, book_id=book_id, detail=str(exc))
-        return
-    await asyncio.to_thread(
-        _set_reference, book_id, reference_mime=mime, reference_data=reference, reference_status="done"
-    )
-    log.info("book=%s reference drawn in %.1fs", book_id, time.perf_counter() - started)
-
-    with db.session() as s:
-        job = _job(s.get(db.Book, book_id))
-    await asyncio.gather(*(
-        _draw_slot(job, spec, delay=i * STAGGER_SECONDS) for i, spec in enumerate(_specs())
-    ))
-
-    with db.session() as s:
-        row = s.get(db.Book, book_id)
-        row.status = "ready"
-        failed = [p.number for p in row.pages if p.status != "done"]
-        s.commit()
-    seconds = time.perf_counter() - started
-    log.info("book=%s finished in %.1fs, failed pages: %s", book_id, seconds, failed or "none")
-    db.record("book_ready", user_id=user_id, book_id=book_id, detail=f"{seconds:.0f}s, failed pages {failed}")
-
-
-def _fail_book(book_id: str, message: str) -> None:
-    with db.session() as s:
-        row = s.get(db.Book, book_id)
-        row.status, row.error, row.reference_status = "failed", message, "error"
-        for page in row.pages:
-            page.status, page.error = "error", "Skipped: the character reference didn't draw."
-        s.commit()
-
-
-def _recover_interrupted() -> None:
-    """A restart or redeploy kills any book mid-drawing. Finish those books
-    off with what they have, so they don't show a progress bar forever."""
-    message = "The server restarted while this was being drawn. Press Redraw to try again."
-    with db.session() as s:
-        stuck = s.scalars(select(db.Book).where(db.Book.status == "generating")).all()
-        for row in stuck:
-            if not row.reference_data:
-                row.status, row.error, row.reference_status = "failed", message, "error"
-            else:
-                row.status = "ready"
-            for page in row.pages:
-                if page.status != "done":
-                    page.status, page.error = "error", message
-        # A redraw interrupted on a finished book.
-        for page in s.scalars(select(db.PageArt).where(db.PageArt.status.in_(("drawing", "checking")))).all():
-            page.status = "done" if page.data else "error"
-            page.error = "" if page.data else message
-        s.commit()
-        if stuck:
-            log.warning("Recovered %d books interrupted by a restart", len(stuck))
-
-
-# ---------- Pages ----------
+# ---------- A book ----------
 
 
 def _owned(s, book_id: str, user_id: int) -> db.Book:
@@ -570,261 +363,238 @@ def _owned(s, book_id: str, user_id: int) -> db.Book:
     return row
 
 
-@app.get("/", response_class=HTMLResponse)
-def index(request: Request):
-    return templates.TemplateResponse(request, "index.html", _form_context(request))
+STAGE_LABELS = [
+    ("hero", "Drawing {name} as the hero"),
+    ("pages", "Putting {name} into all 20 pages"),
+    ("checking", "Checking every picture, redrawing any that fail"),
+    ("layout", "Placing the words where they're clear"),
+    ("binding", "Binding the PDF"),
+]
 
 
-@app.post("/generate")
-async def generate(
-    request: Request, photo: UploadFile, name: str = Form(...), style: str = Form(DEFAULT_STYLE)
-):
-    user_id = _user_id(request)
-    form = await request.form()
-    if style not in STYLES:
-        style = DEFAULT_STYLE
-    about = {
-        key: str(form.get(key, "")).strip()[:limit]
-        for key, limit in ABOUT_LIMITS.items()
-    }
-    if not about["name"]:
-        return templates.TemplateResponse(
-            request, "index.html", _form_context(request, error="Please tell us the child's name.")
-        )
-    if _books_today(user_id) >= BOOKS_PER_DAY:
-        return templates.TemplateResponse(
-            request, "index.html",
-            _form_context(request, error=f"You've made {BOOKS_PER_DAY} books today. Come back tomorrow for more."),
-            status_code=429,
-        )
-    phrases = {group["name"]: _pick(group, form.get(group["name"])) for group in CHARACTER_OPTIONS}
-
-    try:
-        photo_bytes = _shrink_photo(await photo.read())
-    except Exception:
-        return templates.TemplateResponse(
-            request, "index.html", _form_context(request, error="That file doesn't look like a photo we can read.")
-        )
-
-    book_id = uuid.uuid4().hex
-    with db.session() as s:
-        s.add(db.Book(
-            id=book_id,
-            user_id=user_id,
-            about=about,
-            style_label=style,
-            style_text=STYLES[style][1],
-            outfit=phrases["outfit"],
-            accessory=phrases["accessory"],
-            photo=photo_bytes,
-            pages=[db.PageArt(number=spec.number) for spec in _specs()],
-        ))
-        s.commit()
-    log.info("book=%s started by user=%s style=%s", book_id, user_id, style)
-    db.record("book_started", user_id=user_id, book_id=book_id, detail=style)
-    _spawn(_build_book(book_id))
-    return RedirectResponse(f"/book/{book_id}", status_code=303)
-
-
-def _steps(row: db.Book) -> list[dict]:
-    """One progress row per picture: the reference, the cover, each page."""
-    specs = {spec.number: spec for spec in _specs()}
-    steps = [{
-        "key": "reference",
-        "label": "Drawing Jack (the character every page copies)",
-        "status": row.reference_status,
-        "image": f"/book/{row.id}/reference" if row.reference_data else None,
-        "error": row.error if row.reference_status == "error" else "",
-        "elapsed": None,
-    }]
-    for page in row.pages:
-        spec = specs.get(page.number)
-        label = "The cover" if page.number == 0 else f"Page {page.number}: {spec.text if spec else ''}"
+def _status(row: db.Book) -> dict:
+    """Everything the progress page shows, from the saved state."""
+    story = STORIES[row.story]
+    now = db.now()
+    tiles = []
+    for p in sorted(row.pages, key=lambda p: p.number):
         elapsed = None
-        if page.status in ("drawing", "checking") and page.started_at:
-            started = page.started_at if page.started_at.tzinfo else page.started_at.replace(tzinfo=db.now().tzinfo)
-            elapsed = (db.now() - started).total_seconds()
-        steps.append({
-            "key": str(page.number),
-            "label": label[:90],
-            "status": page.status,
-            "image": f"/book/{row.id}/art/{page.number}?v={_version(page)}" if page.data else None,
-            "error": page.error,
+        if p.status in ("drawing", "checking") and p.started_at:
+            started = p.started_at if p.started_at.tzinfo else p.started_at.replace(tzinfo=now.tzinfo)
+            elapsed = (now - started).total_seconds()
+        tiles.append({
+            "number": p.number,
+            "status": p.status,
+            "attempt": p.attempts or 0,
+            "chosen": p.chosen_attempt,
+            "hero": story.page(p.number).hero is not None,
+            "thumb": f"/book/{row.id}/thumb/{p.number}?v={_stamp(p.finished_at)}" if p.thumb else None,
+            "problems": p.warnings or [],
+            "error": p.error,
             "elapsed": elapsed,
         })
-    return steps
+    drawn = sum(t["status"] in ("checking", "done") for t in tiles)
+    done = sum(t["status"] == "done" for t in tiles)
+    errors = sum(t["status"] == "error" for t in tiles)
+    redrawing = sum(t["status"] == "drawing" and t["attempt"] > 1 for t in tiles)
+    finished = done + errors
+    name = row.about.get("name", "")
+    hero_done = row.reference_status == "done"
+    stage = row.stage or "hero"
+    counts = {
+        "hero": "done" if hero_done else "",
+        "pages": f"{drawn} of 20 drawn",
+        "checking": f"{done} of 20 passed" + (f" · {redrawing} redrawing" if redrawing else ""),
+        "layout": f"{done} of 20 placed",
+        "binding": "ready" if row.pdf else "",
+    }
+    # Which stage is active. Drawing, checking and placing overlap (each page
+    # goes through all three on its own), so they're shown as active
+    # together while pages are still in flight.
+    states = {}
+    for key in ("hero", "pages", "checking", "layout", "binding"):
+        if stage == "hero":
+            states[key] = "active" if key == "hero" else "waiting"
+        elif stage == "pages":
+            if key == "hero":
+                states[key] = "done"
+            elif key == "binding":
+                states[key] = "waiting"
+            elif key == "pages":
+                states[key] = "done" if drawn + errors >= 20 else "active"
+            else:
+                states[key] = "done" if finished >= 20 else ("active" if drawn else "waiting")
+        elif stage == "binding":
+            states[key] = "active" if key == "binding" else "done"
+        else:
+            states[key] = "done"
+    stages = [{"key": k, "label": label.format(name=name), "state": states[k], "count": counts[k]}
+              for k, label in STAGE_LABELS]
+    progress = (1 if hero_done else 0) + finished + (1 if stage == "done" else 0)
+    return {
+        "status": row.status,
+        "stage": stage,
+        "error": row.error,
+        "stages": stages,
+        "tiles": tiles,
+        "hero_thumb": f"/book/{row.id}/reference" if row.reference_data else None,
+        "fraction": progress / 22,
+        "expected_seconds": EXPECTED_SECONDS,
+    }
 
 
 @app.get("/book/{book_id}/status")
 def book_status(request: Request, book_id: str):
     with db.session() as s:
-        row = _owned(s, book_id, _user_id(request))
-        steps = _steps(row)
-        return {
-            "status": row.status,
-            "error": row.error,
-            "steps": steps,
-            "done": sum(step["status"] in ("done", "error") for step in steps),
-            "total": len(steps),
-            "expected_seconds": EXPECTED_SECONDS,
-        }
+        return _status(_owned(s, book_id, ui.user_id(request)))
 
 
 @app.get("/book/{book_id}", response_class=HTMLResponse)
 def show_book(request: Request, book_id: str):
+    uid = ui.user_id(request)
     with db.session() as s:
-        row = _owned(s, book_id, _user_id(request))
+        row = _owned(s, book_id, uid)
+        if row.story not in STORIES:
+            return templates.TemplateResponse(request, "old_book.html", {"account": ui.account(request)})
+        story = STORIES[row.story]
+        context = {"book_id": book_id, "about": row.about, "story": story, "account": ui.account(request),
+                   "price": pricing.BOOK_PRICE_CENTS}
         if row.status in ("generating", "failed"):
-            return templates.TemplateResponse(
-                request,
-                "progress.html",
-                {
-                    "book_id": book_id,
-                    "about": row.about,
-                    "steps": _steps(row),
-                    "status": row.status,
-                    "error": row.error,
-                    "expected_seconds": EXPECTED_SECONDS,
-                    "account": _account(request),
-                },
-            )
-
-        entries = []
-        for spec, page in zip(_specs(), row.pages):
-            entry = {"page": spec, "error": page.error}
-            if page.data:
-                entry["image"] = f"/book/{book_id}/art/{page.number}?v={_version(page)}"
-                entry["layout"] = page.layout
-                entry["warnings"] = page.warnings or []
-            entries.append(entry)
-
-        return templates.TemplateResponse(
-            request,
-            "result.html",
-            {
-                "book_id": book_id,
-                "about": row.about,
-                "portrait": f"/book/{book_id}/reference",
-                "cover": entries[0],
-                "pages": entries[1:],
-                "complete": all(page.data for page in row.pages),
-                "edit_max": EDIT_MAX,
-                "pdf_filename": PDF_FILENAME,
-                "account": _account(request),
-            },
-        )
+            return templates.TemplateResponse(request, "progress.html", {**context, **_status(row)})
+        pages = []
+        for p in sorted(row.pages, key=lambda p: p.number):
+            pages.append({
+                "number": p.number,
+                "slot": template.slot(p.number),
+                "words": story.words(p.number, row.about["name"], row.pronoun or "they"),
+                "image": f"/book/{book_id}/art/{p.number}?v={_stamp(p.finished_at)}" if p.data else None,
+                "thumb": f"/book/{book_id}/thumb/{p.number}?v={_stamp(p.finished_at)}" if p.thumb else None,
+                "plan": p.layout,
+                "attempts": p.attempts or 0,
+                "chosen": p.chosen_attempt or 0,
+                "hero": story.page(p.number).hero is not None,
+                "warnings": p.warnings or [],
+                "error": p.error,
+            })
+        return templates.TemplateResponse(request, "result.html", {
+            **context,
+            "portrait": f"/book/{book_id}/reference",
+            "pages": pages,
+            "has_pdf": row.pdf is not None,
+            "pdf_mb": round(len(row.pdf) / 1e6, 1) if row.pdf else 0,
+            "edit_max": EDIT_MAX,
+            "refunded": wallet.book_refunded(s, book_id),
+            "msg": request.query_params.get("msg", ""),
+        })
 
 
-def _image_response(mime: str, data: bytes | None) -> Response:
+def _image_response(data: bytes | None) -> Response:
     if not data:
         raise HTTPException(404, "Not drawn yet.")
     # Private: these are pictures of someone's child. URLs carry ?v= so a
-    # redrawn page gets a fresh URL and can be cached hard.
-    return Response(data, media_type=mime, headers={"Cache-Control": "private, max-age=86400"})
+    # redrawn page gets a new URL and can be cached hard.
+    return Response(data, media_type="image/jpeg",
+                    headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
+def _page_column(request: Request, book_id: str, number: int, column):
+    with db.session() as s:
+        _owned(s, book_id, ui.user_id(request))
+        return _image_response(s.scalar(select(column).where(
+            db.PageArt.book_id == book_id, db.PageArt.number == number)))
 
 
 @app.get("/book/{book_id}/art/{number}")
 def book_art(request: Request, book_id: str, number: int):
-    with db.session() as s:
-        _owned(s, book_id, _user_id(request))
-        page = s.scalar(select(db.PageArt).where(db.PageArt.book_id == book_id, db.PageArt.number == number))
-        if page is None:
-            raise HTTPException(404, "No such page.")
-        return _image_response(page.mime, page.data)
+    return _page_column(request, book_id, number, db.PageArt.data)
+
+
+@app.get("/book/{book_id}/thumb/{number}")
+def book_thumb(request: Request, book_id: str, number: int):
+    return _page_column(request, book_id, number, db.PageArt.thumb)
 
 
 @app.get("/book/{book_id}/reference")
 def book_reference(request: Request, book_id: str):
     with db.session() as s:
-        row = _owned(s, book_id, _user_id(request))
-        return _image_response(row.reference_mime, row.reference_data)
+        row = _owned(s, book_id, ui.user_id(request))
+        return _image_response(row.reference_data)
 
 
-def _load_for_change(request: Request, book_id: str, number: int) -> tuple[Job, db.PageArt]:
+def _start_change(request: Request, book_id: str, number: int) -> None:
+    if not 1 <= number <= 20:
+        raise HTTPException(404, "No such page.")
     with db.session() as s:
-        row = _owned(s, book_id, _user_id(request))
+        row = _owned(s, book_id, ui.user_id(request))
         if row.status != "ready" or not row.reference_data:
-            raise HTTPException(409, "This book can't be changed right now.")
-        page = next((p for p in row.pages if p.number == number), None)
-        if page is None:
-            raise HTTPException(404, "No such page.")
-        return _job(row), page
+            raise HTTPException(409, "This book is busy. Wait for it to finish, then try again.")
+        row.status, row.stage, row.pdf = "generating", "pages", None
+        page = next(p for p in row.pages if p.number == number)
+        page.status, page.error = "pending", ""
+        s.commit()
 
 
 @app.post("/book/{book_id}/page/{number}/redo")
 async def redo_page(request: Request, book_id: str, number: int):
-    """Redraw one page (0 = the cover) from scratch, from the same reference."""
-    job, _ = _load_for_change(request, book_id, number)
+    """Redraw one page (up to 3 checked generations), then rebind."""
+    _start_change(request, book_id, number)
     log.info("book=%s page=%s redraw", book_id, number)
-    db.record("redraw", user_id=job.user_id, book_id=book_id, detail=f"page {number}")
-    await _draw_slot(job, _specs()[number])
-    return RedirectResponse(f"/book/{book_id}#page-{number}", status_code=303)
+    db.record("redraw", user_id=ui.user_id(request), book_id=book_id, detail=f"page {number}")
+    _spawn(pipeline.redraw(book_id, number))
+    return RedirectResponse(f"/book/{book_id}", status_code=303)
 
 
 @app.post("/book/{book_id}/page/{number}/edit")
 async def edit_page(request: Request, book_id: str, number: int, instruction: str = Form(...)):
-    """Change one thing on a finished page (0 = the cover), keeping the rest."""
-    job, page = _load_for_change(request, book_id, number)
+    """Change one thing on a page, keeping the rest, then rebind."""
     instruction = instruction.strip()[:EDIT_MAX]
-    if page.data and instruction:
-        log.info("book=%s page=%s edit: %s", book_id, number, instruction)
-        db.record("edit", user_id=job.user_id, book_id=book_id, detail=f"page {number}: {instruction}")
-        spec = _specs()[number]
-        try:
-            _, data = await asyncio.to_thread(
-                imagegen.edit_page, page.data, job.reference, job.photo, job.style, instruction
-            )
-            # Checked and placed, but never redrawn: that would throw away
-            # the edit the person asked for.
-            art = _art(job, spec, data, await _inspect(data))
-        except Exception as exc:
-            log.warning("book=%s page=%s edit failed: %s", book_id, number, exc)
-            art = {"error": f"Edit failed: {exc}"}
-        await asyncio.to_thread(_save_art, book_id, number, art)
-    return RedirectResponse(f"/book/{book_id}#page-{number}", status_code=303)
+    if not instruction:
+        return RedirectResponse(f"/book/{book_id}#page-{number}", status_code=303)
+    _start_change(request, book_id, number)
+    log.info("book=%s page=%s edit: %s", book_id, number, instruction)
+    db.record("edit", user_id=ui.user_id(request), book_id=book_id, detail=f"page {number}: {instruction}")
+    _spawn(pipeline.redraw(book_id, number, instruction))
+    return RedirectResponse(f"/book/{book_id}", status_code=303)
+
+
+@app.post("/book/{book_id}/refund")
+def refund_book(request: Request, book_id: str):
+    """Ask for this book's $0.99 back: credited to the balance at once."""
+    uid = ui.user_id(request)
+    with db.session() as s:
+        row = _owned(s, book_id, uid)
+        if row.status == "generating":
+            raise HTTPException(409, "Wait for the book to finish first.")
+    done = wallet.refund_book(uid, book_id, "asked for by the reader")
+    return RedirectResponse(f"/book/{book_id}?msg={'refunded' if done else 'already'}", status_code=303)
 
 
 @app.post("/book/{book_id}/delete")
 def delete_book(request: Request, book_id: str):
     """Delete a book and the photo it was made from."""
+    uid = ui.user_id(request)
     with db.session() as s:
-        row = _owned(s, book_id, _user_id(request))
+        row = _owned(s, book_id, uid)
         if row.status == "generating":
             raise HTTPException(409, "Wait for the book to finish drawing, then delete it.")
         s.delete(row)
         s.commit()
-    _PDF_CACHE.pop(book_id, None)
-    log.info("book=%s deleted by user=%s", book_id, _user_id(request))
-    db.record("book_deleted", user_id=_user_id(request), book_id=book_id)
+    log.info("book=%s deleted by user=%s", book_id, uid)
+    db.record("book_deleted", user_id=uid, book_id=book_id)
     return RedirectResponse("/", status_code=303)
 
 
-# Recently built PDFs, so a repeat download is instant. Dropped whenever a
-# page of that book changes.
-_PDF_CACHE: OrderedDict[str, bytes] = OrderedDict()
-PDF_CACHE_SIZE = 4
-
-
 @app.get("/book/{book_id}/pdf")
-async def download_pdf(request: Request, book_id: str):
+def download_pdf(request: Request, book_id: str):
+    """The PDF is built once when the book finishes and stored with it, so
+    this is just a read: instant, on any later visit."""
+    uid = ui.user_id(request)
     with db.session() as s:
-        row = _owned(s, book_id, _user_id(request))
-        if not row.reference_data or not all(page.data for page in row.pages):
-            raise HTTPException(409, "Some pages are missing. Redo them before downloading.")
-        pages = [(spec, page.data, page.layout) for spec, page in zip(_specs(), row.pages)]
-        about, reference = row.about, row.reference_data
-
-    pdf = _PDF_CACHE.get(book_id)
-    if pdf is None:
-        started = time.perf_counter()
-        pdf = await asyncio.to_thread(book.build_pdf, pages, about, reference)
-        log.info("book=%s PDF built in %.1fs, %.1f MB", book_id, time.perf_counter() - started, len(pdf) / 1e6)
-        _PDF_CACHE[book_id] = pdf
-        while len(_PDF_CACHE) > PDF_CACHE_SIZE:
-            _PDF_CACHE.popitem(last=False)
-    db.record("download", user_id=_user_id(request), book_id=book_id)
-    return Response(
-        pdf,
-        media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{PDF_FILENAME}"'},
-    )
+        row = _owned(s, book_id, uid)
+        if row.pdf is None:
+            raise HTTPException(409, "The PDF isn't ready. Redraw any missing pages first.")
+        pdf, name, title = row.pdf, row.about["name"], STORIES[row.story].title
+    db.record("download", user_id=uid, book_id=book_id)
+    filename = f"{title.replace(' ', '')}-{name}.pdf".encode("ascii", "ignore").decode().replace('"', "")
+    return Response(pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})

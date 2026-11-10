@@ -1,296 +1,193 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Jack and the Beanstalk</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v={{ static_version }}">
-</head>
-<body>
-    {% include "_account.html" %}
-    <header class="hero hero-small">
-        <div class="hero-inner">
-            <span class="hero-badge">📖 Once upon a time...</span>
-            {% if fake_images %}<span class="hero-badge test-badge">🧪 Test mode: placeholder pictures, no Gemini calls</span>{% endif %}
-            <h1>Jack and the Beanstalk, starring {{ about.name }}</h1>
-            <div class="download">
-                {% if complete %}
-                <a class="btn btn-primary btn-big" id="download-pdf" href="/book/{{ book_id }}/pdf" download="{{ pdf_filename }}">⬇ Download the book (PDF)</a>
-                {% else %}
-                <button class="btn btn-primary btn-big" type="button" disabled>⬇ Download the book (PDF)</button>
-                <p class="download-note">A page didn't draw. Turn to it and press Redraw page, then download.</p>
-                {% endif %}
-            </div>
+{% extends "base.html" %}
+{% block title %}{{ story.title }}, starring {{ about.name }}{% endblock %}
+{% macro words(p) -%}
+{%- set plan = p.plan -%}
+{%- set b = plan.box -%}
+<p class="words {{ plan.color }}{% if plan.mode == 'overlay' %} overlay{% endif %}{% if plan.backing %} backing{% endif %}"
+   style="left:{{ b[0] * 100 }}%;top:{{ b[1] * 100 }}%;width:{{ b[2] * 100 }}%;height:{{ b[3] * 100 }}%;font-size:{{ plan.size / 792 * 100 }}cqw">
+    {%- for line in plan.lines %}<span>{{ line }}</span>{% endfor -%}
+</p>
+{%- endmacro %}
+{% block content %}
+<main class="page" style="max-width:1100px">
+    <div class="page-head" style="display:flex;justify-content:space-between;align-items:flex-end;gap:1rem;flex-wrap:wrap">
+        <div>
+            <h1>{{ story.title }}, starring {{ about.name }}</h1>
+            <p style="margin:0">20 pages, plus a cover and an About Me page.</p>
         </div>
-    </header>
+        <div class="book-actions">
+            {% if has_pdf %}
+            <a class="btn btn-primary btn-big" href="/book/{{ book_id }}/pdf" download>Download PDF <span class="small" style="font-weight:400">({{ pdf_mb }} MB)</span></a>
+            {% else %}
+            <button class="btn btn-primary btn-big" disabled>PDF not ready</button>
+            {% endif %}
+        </div>
+    </div>
 
-    <main class="wide">
-        <div class="reader">
-            <div class="book">
-                <div class="book-stage" id="stage">
-                    <!-- Sheet 0: cover. Generated art with the title as HTML on
-                         top; if the art failed, a plain designed cover instead. -->
-                    {% if cover.image %}
-                    <section class="sheet is-active" data-label="Cover" data-page="0">
-                        <img class="sheet-art" src="{{ cover.image }}" alt="Cover: {{ about.name }} as Jack at the foot of the beanstalk">
-                        <div class="cover-overlay text-{{ cover.layout.zone }}{% if cover.layout.panel %} has-panel{% endif %}">
-                            <div class="text-panel">
-                                <h2 class="cover-overlay-title">{{ cover.page.text }}</h2>
-                                <p class="cover-overlay-star">starring {{ about.name }}</p>
-                            </div>
-                        </div>
-                    </section>
-                    {% else %}
-                    <section class="sheet sheet-cover is-active" data-label="Cover" data-page="0">
-                        <div class="sheet-split">
-                            <img class="sheet-portrait" src="{{ portrait }}" alt="{{ about.name }} as Jack">
-                            <div>
-                                <p class="cover-kicker">A picture book</p>
-                                <h2 class="cover-title">Jack and the Beanstalk</h2>
-                                <p class="cover-star">starring <strong>{{ about.name }}</strong></p>
-                            </div>
-                        </div>
-                    </section>
-                    {% endif %}
+    {% if msg == "refunded" %}<div class="alert alert-ok">{{ price | dollars }} is back on your balance.</div>{% endif %}
+    {% if msg == "already" %}<div class="alert alert-warn">This book has already been refunded.</div>{% endif %}
+    {% if not has_pdf %}<div class="alert alert-warn">A page didn't draw. Find it below (marked in red), press Redraw, and the PDF will be rebuilt.</div>{% endif %}
 
-                    <!-- Sheets 1..n: story pages -->
-                    {% for entry in pages %}
-                    {% set page = entry.page %}
-                    <section class="sheet" data-label="Page {{ page.number }}" data-page="{{ page.number }}">
-                        {% if entry.image %}
-                        <img class="sheet-art" src="{{ entry.image }}" alt="Page {{ page.number }}: {{ page.text }}">
-                        <p class="book-text text-{{ entry.layout.zone }}{% if page.dark %} book-text-dark{% endif %}{% if entry.layout.panel %} has-panel{% endif %}"><span class="text-panel">{{ page.text }}</span></p>
-                        {% else %}
-                        <div class="sheet-error">
-                            <span class="dropzone-icon">🥀</span>
-                            <p>This page didn't grow this time.</p>
-                            <small>{{ entry.error }}</small>
-                        </div>
-                        {% endif %}
-                    </section>
-                    {% endfor %}
-
-                    <!-- Last sheet: About Me -->
-                    <section class="sheet" data-label="About Me">
-                        <div class="sheet-split sheet-about">
-                            <img class="sheet-portrait" src="{{ portrait }}" alt="{{ about.name }}">
-                            <div>
-                                <p class="about-kicker">About Me</p>
-                                <h2>{{ about.name }}</h2>
-                                {% if about.age %}<p class="about-field"><span>Age</span>{{ about.age }}</p>{% endif %}
-                                {% if about.favorites %}<p class="about-field"><span>Favorite things</span>{{ about.favorites }}</p>{% endif %}
-                                {% if about.about %}<p class="about-field"><span>All about me</span>{{ about.about }}</p>{% endif %}
-                            </div>
-                        </div>
-                    </section>
+    <div class="reader">
+        <div class="sheet-wrap" id="stage">
+            <section class="sheet cover-sheet {{ story.key }}" data-label="Cover" data-index="0">
+                <div>
+                    <h2 class="cover-title">{{ story.title }}</h2>
+                    <p class="cover-star">starring {{ about.name }}</p>
                 </div>
-            </div>
-
-            <nav class="book-nav" aria-label="Turn pages">
-                <button type="button" class="btn btn-ghost" id="prev" aria-label="Previous page">◀ Back</button>
-                <span class="page-count" id="page-count" aria-live="polite">Cover</span>
-                <button type="button" class="btn btn-primary" id="next" aria-label="Next page">Next ▶</button>
-            </nav>
-
-            <!-- Tools for the cover or story page that's open; the script
-                 shows one set. -->
-            {% for entry in [cover] + pages %}
-            {% set page = entry.page %}
-            <section class="card page-tools" data-tools="{{ page.number }}" hidden>
-                <p class="page-tools-label">Not quite right? Fix {% if page.number == 0 %}the cover{% else %}page {{ page.number }}{% endif %}:</p>
-                {% if entry.image %}
-                <form class="edit-form" action="/book/{{ book_id }}/page/{{ page.number }}/edit" method="post">
-                    <input class="text-input" type="text" name="instruction" maxlength="{{ edit_max }}" required
-                           placeholder="Change one thing, e.g. make the cow face the camera">
-                    <button class="btn btn-ghost btn-small" type="submit">✏️ Edit</button>
-                </form>
-                {% endif %}
-                <form action="/book/{{ book_id }}/page/{{ page.number }}/redo" method="post">
-                    <button class="btn btn-ghost btn-small" type="submit">🔄 Redraw {% if page.number == 0 %}cover{% else %}page{% endif %}</button>
-                </form>
-                {% for warning in entry.warnings %}
-                <p class="page-warning">⚠️ {{ warning }}</p>
-                {% endfor %}
-                {% if entry.error and (entry.image or page.number == 0) %}
-                <p class="field-error">{{ entry.error }}</p>
+                <img src="{{ portrait }}" alt="{{ about.name }} as the hero">
+            </section>
+            {% for p in pages %}
+            <section class="sheet" data-label="Page {{ p.number }}" data-index="{{ loop.index }}" data-page="{{ p.number }}" hidden>
+                {% if p.image and p.plan %}
+                {% set a = p.plan.art %}
+                <img class="art{% if p.plan.mode == 'band' and a[2] < 1 %} contain{% endif %}" src="{{ p.image }}" alt="Page {{ p.number }}"
+                     loading="lazy" style="left:{{ a[0] * 100 }}%;top:{{ a[1] * 100 }}%;width:{{ a[2] * 100 }}%;height:{{ a[3] * 100 }}%">
+                {{ words(p) }}
+                {% else %}
+                <div class="words" style="inset:20%;font-size:3cqw;color:var(--red)">
+                    <span>Page {{ p.number }} didn't draw.</span><span style="font-size:2cqw;white-space:normal">{{ p.error }}</span>
+                </div>
                 {% endif %}
             </section>
             {% endfor %}
+            <section class="sheet about-sheet" data-label="About Me" data-index="{{ pages | length + 1 }}" hidden>
+                <img src="{{ portrait }}" alt="{{ about.name }}">
+                <div>
+                    <p class="about-kicker">About Me</p>
+                    <h2 class="about-name">{{ about.name }}</h2>
+                    {% if about.age %}<p class="about-field"><span>Age</span>{{ about.age }}</p>{% endif %}
+                    {% if about.favorites %}<p class="about-field"><span>Favorite things</span>{{ about.favorites }}</p>{% endif %}
+                    {% if about.about %}<p class="about-field"><span>All about me</span>{{ about.about }}</p>{% endif %}
+                </div>
+            </section>
         </div>
 
-        <div class="again">
-            <a class="btn btn-ghost btn-big" href="/">🌱 Make another book</a>
-            <form action="/book/{{ book_id }}/delete" method="post"
-                  onsubmit="return confirm('Delete this book and the photo it was made from? This can't be undone.');">
-                <button class="btn btn-ghost btn-danger" type="submit">🗑 Delete this book</button>
-            </form>
-        </div>
-    </main>
+        <nav class="reader-nav" aria-label="Turn pages">
+            <button type="button" class="btn btn-ghost" id="prev">◀ Back</button>
+            <span class="page-count" id="page-count" aria-live="polite">Cover</span>
+            <button type="button" class="btn btn-primary" id="next">Next ▶</button>
+        </nav>
 
-    <div id="loading" class="loading" hidden>
-        <div class="sprout" aria-hidden="true">🌱</div>
-        <p>Redrawing the page...</p>
-        <p class="loading-hint">This usually takes 10-20 seconds.</p>
-        <div class="progress"><div class="progress-bar"></div></div>
+        <div class="strip" id="strip" aria-label="All pages">
+            <button type="button" data-go="0"><span class="strip-label">Cover</span></button>
+            {% for p in pages %}
+            <button type="button" data-go="{{ loop.index }}" title="Page {{ p.number }}{% if p.error %}: didn't draw{% endif %}" {% if p.error and not p.image %}style="border-color:var(--red)"{% endif %}>
+                {% if p.thumb %}<img src="{{ p.thumb }}" alt="" loading="lazy">{% else %}<span class="strip-label">!</span>{% endif %}
+                <span>{{ p.number }}</span>
+            </button>
+            {% endfor %}
+            <button type="button" data-go="{{ pages | length + 1 }}"><span class="strip-label">About</span></button>
+        </div>
+
+        {% for p in pages %}
+        <section class="card tools" data-tools="{{ loop.index }}" hidden>
+            <div class="tools-head">
+                <h3>Page {{ p.number }}</h3>
+                {% if not p.hero %}
+                <span class="badge badge-muted">Pre-drawn scene (the hero isn't on this page)</span>
+                {% elif p.attempts %}
+                <span class="badge {% if p.warnings %}badge-warn{% endif %}">Generated {{ p.attempts }} time{{ "s" if p.attempts != 1 }}{% if p.attempts > 1 %} · showing try {{ p.chosen }} (best of {{ p.attempts }}){% endif %}</span>
+                {% endif %}
+                {% if p.plan %}<span class="badge badge-muted">Words: {{ {"overlay": "on the picture, clear of faces", "column": "beside the picture", "band": "in their own band"}[p.plan.mode] }}</span>{% endif %}
+            </div>
+            {% if p.warnings %}
+            <div>
+                <p class="small" style="margin:0 0 0.2rem"><strong>The check still flagged:</strong></p>
+                <ul class="warn-list">{% for w in p.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
+            </div>
+            {% endif %}
+            {% if p.error %}<div class="alert alert-error" style="margin:0">{{ p.error }}</div>{% endif %}
+            {% if p.hero %}
+            <div class="book-actions">
+                <form action="/book/{{ book_id }}/page/{{ p.number }}/redo" method="post">
+                    <button class="btn btn-ghost btn-small" type="submit">Redraw page</button>
+                </form>
+                {% if p.image %}
+                <form class="edit-form" action="/book/{{ book_id }}/page/{{ p.number }}/edit" method="post" style="flex:1;min-width:16rem">
+                    <input class="text-input" type="text" name="instruction" maxlength="{{ edit_max }}" required placeholder="Change one thing, e.g. make the hair longer">
+                    <button class="btn btn-ghost btn-small" type="submit">Edit</button>
+                </form>
+                {% endif %}
+            </div>
+            {% endif %}
+        </section>
+        {% endfor %}
     </div>
 
-    <!-- Shown while the PDF is built and downloaded. -->
-    <div id="pdf-loading" class="loading" hidden>
-        <div class="sprout" aria-hidden="true">📖</div>
-        <p id="pdf-message">Binding your book...</p>
-        <p class="loading-hint" id="pdf-hint">Putting the pages together.</p>
-        <div class="progress" role="progressbar" aria-labelledby="pdf-message" aria-valuemin="0" aria-valuemax="100">
-            <div class="progress-bar progress-manual is-waiting" id="pdf-bar"></div>
-        </div>
-        <button type="button" class="btn btn-ghost" id="pdf-close" hidden>Close</button>
+    <div class="section-title"><h2>This book</h2></div>
+    <div class="card book-actions">
+        {% if not refunded %}
+        <form action="/book/{{ book_id }}/refund" method="post" onsubmit="return confirm('Put the {{ price | dollars }} for this book back on your balance? You can keep the book.');">
+            <button class="btn btn-ghost" type="submit">Not happy? Refund {{ price | dollars }}</button>
+        </form>
+        {% else %}
+        <span class="badge">Refunded</span>
+        {% endif %}
+        <a class="btn btn-ghost" href="/#make">Make another book</a>
+        <form action="/book/{{ book_id }}/delete" method="post" onsubmit="return confirm('Delete this book and the photo it was made from? This can\'t be undone.');" style="margin-left:auto">
+            <button class="btn btn-ghost btn-danger" type="submit">Delete book</button>
+        </form>
     </div>
+</main>
 
-    <script>
-        const sheets = [...document.querySelectorAll(".sheet")];
-        const prev = document.getElementById("prev");
-        const next = document.getElementById("next");
-        const count = document.getElementById("page-count");
-        const tools = document.querySelectorAll("[data-tools]");
-        let current = 0;
+<div class="busy" id="sending" hidden>
+    <div class="spinner" aria-hidden="true"></div>
+    <p>Starting…</p>
+</div>
+{% endblock %}
 
-        function show(index, direction) {
-            if (index < 0 || index >= sheets.length || index === current) return;
-            const leaving = sheets[current];
-            const arriving = sheets[index];
+{% block scripts %}
+<script>
+    const sheets = [...document.querySelectorAll(".sheet")];
+    const tools = [...document.querySelectorAll("[data-tools]")];
+    const stripButtons = [...document.querySelectorAll("[data-go]")];
+    const prev = document.getElementById("prev");
+    const next = document.getElementById("next");
+    const count = document.getElementById("page-count");
+    let current = 0;
 
-            // Forward: the current page turns away over the spine to reveal
-            // the next. Back: the previous page turns back in over the top.
-            sheets.forEach((s) => s.classList.remove("turn-forward", "turn-back"));
-            if (direction === "forward") {
-                leaving.classList.add("turn-forward");
-                leaving.addEventListener("animationend", () => leaving.classList.remove("turn-forward"), { once: true });
-            } else if (direction === "back") {
-                leaving.classList.add("turn-back");
-                leaving.addEventListener("animationend", () => leaving.classList.remove("turn-back"), { once: true });
-            }
-            leaving.classList.remove("is-active");
-            arriving.classList.add("is-active");
-            current = index;
-            update();
-        }
+    function show(index) {
+        if (index < 0 || index >= sheets.length) return;
+        sheets[current].hidden = true;
+        current = index;
+        const sheet = sheets[current];
+        sheet.hidden = false;
+        // Load the next page's art ahead of time so turning is instant.
+        sheets[current + 1]?.querySelector("img[loading=lazy]")?.setAttribute("loading", "eager");
+        count.textContent = sheet.dataset.label;
+        prev.disabled = current === 0;
+        next.disabled = current === sheets.length - 1;
+        tools.forEach((t) => { t.hidden = Number(t.dataset.tools) !== current; });
+        stripButtons.forEach((b) => b.classList.toggle("is-current", Number(b.dataset.go) === current));
+        stripButtons[current]?.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
+        history.replaceState(null, "", sheet.dataset.page ? `#page-${sheet.dataset.page}` : location.pathname);
+    }
 
-        function update() {
-            const sheet = sheets[current];
-            count.textContent = sheet.dataset.label;
-            prev.disabled = current === 0;
-            next.disabled = current === sheets.length - 1;
-            tools.forEach((t) => { t.hidden = t.dataset.tools !== sheet.dataset.page; });
-            history.replaceState(null, "", sheet.dataset.page ? `#page-${sheet.dataset.page}` : location.pathname);
-        }
+    prev.addEventListener("click", () => show(current - 1));
+    next.addEventListener("click", () => show(current + 1));
+    stripButtons.forEach((b) => b.addEventListener("click", () => show(Number(b.dataset.go))));
+    document.addEventListener("keydown", (e) => {
+        if (e.target.closest("input, textarea")) return;
+        if (e.key === "ArrowRight") show(current + 1);
+        if (e.key === "ArrowLeft") show(current - 1);
+    });
+    let touchX = null;
+    const stage = document.getElementById("stage");
+    stage.addEventListener("touchstart", (e) => { touchX = e.touches[0].clientX; }, { passive: true });
+    stage.addEventListener("touchend", (e) => {
+        if (touchX === null) return;
+        const dx = e.changedTouches[0].clientX - touchX;
+        if (dx < -40) show(current + 1);
+        if (dx > 40) show(current - 1);
+        touchX = null;
+    });
 
-        prev.addEventListener("click", () => show(current - 1, "back"));
-        next.addEventListener("click", () => show(current + 1, "forward"));
+    const match = location.hash.match(/^#page-(\d+)$/);
+    show(match ? Number(match[1]) : 0);
 
-        document.addEventListener("keydown", (e) => {
-            if (e.target.closest("input, textarea")) return;
-            if (e.key === "ArrowRight") show(current + 1, "forward");
-            if (e.key === "ArrowLeft") show(current - 1, "back");
-        });
-
-        // Swipe to turn on touch screens.
-        const stage = document.getElementById("stage");
-        let touchX = null;
-        stage.addEventListener("touchstart", (e) => { touchX = e.touches[0].clientX; }, { passive: true });
-        stage.addEventListener("touchend", (e) => {
-            if (touchX === null) return;
-            const dx = e.changedTouches[0].clientX - touchX;
-            if (dx < -40) show(current + 1, "forward");
-            if (dx > 40) show(current - 1, "back");
-            touchX = null;
-        });
-
-        // After an edit or redraw the server sends us back to #page-N.
-        const match = location.hash.match(/^#page-(\d+)$/);
-        const start = match ? sheets.findIndex((s) => s.dataset.page === match[1]) : -1;
-        if (start > 0) show(start);
-        update();
-
-        const loading = document.getElementById("loading");
-        document.querySelectorAll(".page-tools form").forEach((form) =>
-            form.addEventListener("submit", () => {
-                form.querySelector("button").disabled = true;
-                loading.hidden = false;
-            })
-        );
-        // PDF download with a progress bar. Without JS the link still works.
-        const downloadLink = document.getElementById("download-pdf");
-        const pdfLoading = document.getElementById("pdf-loading");
-        const pdfMessage = document.getElementById("pdf-message");
-        const pdfHint = document.getElementById("pdf-hint");
-        const pdfBar = document.getElementById("pdf-bar");
-        const pdfClose = document.getElementById("pdf-close");
-        pdfClose.addEventListener("click", () => { pdfLoading.hidden = true; });
-
-        function setProgress(fraction) {
-            const percent = Math.round(fraction * 100);
-            pdfBar.classList.remove("is-waiting");
-            pdfBar.style.width = percent + "%";
-            pdfBar.parentElement.setAttribute("aria-valuenow", percent);
-        }
-
-        downloadLink?.addEventListener("click", async (e) => {
-            e.preventDefault();
-            pdfLoading.hidden = false;
-            pdfClose.hidden = true;
-            pdfMessage.textContent = "Binding your book...";
-            pdfHint.textContent = "Putting the pages together.";
-            pdfBar.classList.add("is-waiting");
-            pdfBar.style.width = "";
-
-            try {
-                const response = await fetch(downloadLink.href);
-                if (!response.ok) throw new Error((await response.json()).detail || response.statusText);
-
-                // The server has built the book; now the file itself arrives.
-                const total = Number(response.headers.get("Content-Length")) || 0;
-                pdfMessage.textContent = "Downloading...";
-                const reader = response.body.getReader();
-                const chunks = [];
-                let received = 0;
-                for (;;) {
-                    const { done, value } = await reader.read();
-                    if (done) break;
-                    chunks.push(value);
-                    received += value.length;
-                    if (total) {
-                        setProgress(received / total);
-                        pdfHint.textContent = `${Math.round(received / total * 100)}% of ${(total / 1e6).toFixed(1)} MB`;
-                    }
-                }
-                setProgress(1);
-                pdfMessage.textContent = "Done! Your book is saved.";
-                pdfHint.textContent = downloadLink.getAttribute("download");
-
-                const url = URL.createObjectURL(new Blob(chunks, { type: "application/pdf" }));
-                const save = document.createElement("a");
-                save.href = url;
-                save.download = downloadLink.getAttribute("download");
-                document.body.append(save);
-                save.click();
-                save.remove();
-                setTimeout(() => URL.revokeObjectURL(url), 10000);
-                setTimeout(() => { pdfLoading.hidden = true; }, 1200);
-            } catch (err) {
-                pdfMessage.textContent = "The book couldn't be downloaded.";
-                pdfHint.textContent = err.message;
-                pdfBar.classList.remove("is-waiting");
-                pdfClose.hidden = false;
-            }
-        });
-
-        // Coming back via the Back button can restore the page mid-submit.
-        window.addEventListener("pageshow", () => {
-            loading.hidden = true;
-            document.querySelectorAll(".page-tools button").forEach((b) => { b.disabled = false; });
-        });
-    </script>
-</body>
-</html>
+    const sending = document.getElementById("sending");
+    document.querySelectorAll(".tools form").forEach((f) => f.addEventListener("submit", () => { sending.hidden = false; }));
+    window.addEventListener("pageshow", () => { sending.hidden = true; });
+</script>
+{% endblock %}

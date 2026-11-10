@@ -121,7 +121,8 @@ Google sign-in, saved books, per-picture progress).
 - **The PDF is built on request** from the saved pages and cached in memory
   (last 4 books) until a page changes. The first download after a restart
   still waits on Render's slow free CPU.
-- **The cover adds a 5th image call** (reference + cover + 3 pages), which
-  makes rate-limit failures more likely. The cover
-  prompt also hasn't been run for real yet: check that the sky stays clear
-  for the title and the beanstalk doesn't cover it.
+- **The cover is designed, not generated** (sky, hills, a drawn beanstalk,
+  the title, and the character reference in a frame), so a book is 4 image
+  calls instead of 5. It looks plainer than an illustrated cover; see whether
+  survey respondents mention it. `COVER` in `story.py` is kept in case an
+  illustrated cover comes back as a paid extra.

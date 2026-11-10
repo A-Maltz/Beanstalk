@@ -1,46 +1,27 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Beanstalk Me</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v={{ static_version }}">
-</head>
-<body>
-    <header class="hero">
-        <div class="hero-inner">
-            <span class="hero-badge">📖 A picture book starring your child</span>
-            <h1>Put yourself in <em>Jack and the Beanstalk</em></h1>
-            <p>Sign in to make a book. Your books are saved to your account, so you can come back to them anytime.</p>
-        </div>
-    </header>
-
-    <main>
-        {% if error %}
-        <div class="alert" role="alert">
-            <strong>{{ error }}</strong>
-        </div>
-        {% endif %}
-
-        <section class="card login-card">
+{% extends "base.html" %}
+{% block title %}Sign in · Beanstalk Me{% endblock %}
+{% block content %}
+<main class="page">
+    <div class="login-box">
+        <h1>A picture book starring your child</h1>
+        <p class="muted">Pick <em>Jack and the Beanstalk</em> or <em>Little Red Riding Hood</em>, add a photo, and get a 20-page illustrated PDF in about a minute. Your books are saved to your account.</p>
+        {% if error %}<div class="alert alert-error" role="alert">{{ error }}</div>{% endif %}
+        <div class="card">
             {% if google %}
             <a class="btn btn-google btn-big" href="/auth/google?next={{ next | urlencode }}">
                 <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>
                 Sign in with Google
             </a>
             {% else %}
-            <p class="hint">Google sign-in isn't set up on this server yet (GOOGLE_CLIENT_ID is missing).</p>
+            <p class="muted" style="margin:0">Google sign-in isn't set up on this server yet.</p>
             {% endif %}
             {% if dev_login %}
             <form action="/auth/dev" method="post">
-                <button class="btn btn-ghost" type="submit">🧪 Sign in as a test user (local only)</button>
+                <button class="btn btn-ghost" type="submit" style="width:100%">Sign in as a test user (local only)</button>
             </form>
             {% endif %}
-            <p class="hint login-note">We only use your name and email to keep your books in your account. <a href="/privacy">Privacy policy</a></p>
-        </section>
-    </main>
-</body>
-</html>
+            <p class="small muted" style="margin:0">We only use your name and email to keep your books in your account.</p>
+        </div>
+    </div>
+</main>
+{% endblock %}

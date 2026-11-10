@@ -1,52 +1,50 @@
 """
-Lays the generated art out as a PDF picture book.
+Lays a finished book out as a PDF: a designed cover, the 20 template pages,
+and the About Me back page.
 
-The story text is drawn here, in a real font, on top of the art - never by
-the image model, which garbles lettering. Each page's art is drawn
-full-bleed (scaled to cover the page, cropped if the aspect ratio differs).
-The first page is the cover (generated art plus the title drawn here) and
-the last page is About Me, built from the uploader's form answers.
+Each story page is drawn from its layout plan (layout.place()): the art in
+its box, then the text exactly where the plan put it - on the art where it
+was found to be clear of faces and focus objects, or on its own paper area.
+The web reader draws from the same plan, so the two match.
+
+The story text is set here, in a real font, never by the image model. The
+cover isn't generated art: it's drawn here around the child's character
+reference, so it costs no image call.
 """
 
 from io import BytesIO
-from pathlib import Path
 
 from PIL import Image
 from reportlab.lib.colors import Color
-from reportlab.lib.units import inch
 from reportlab.lib.utils import ImageReader, simpleSplit
-from reportlab.pdfbase import pdfmetrics
-from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 
-from story import TITLE, Page
+from layout import FONT, LEADING, PAGE_H, PAGE_W, wrap
+from stories import Story
 
-FONT = "Fredoka"
-pdfmetrics.registerFont(TTFont(FONT, str(Path(__file__).parent / "static/fonts/Fredoka-SemiBold.ttf")))
-
-# 4:3 landscape, matching the aspect ratio the pages are generated at.
-PAGE_W, PAGE_H = 11 * inch, 8.25 * inch
-MARGIN = 0.6 * inch
+MARGIN = 0.6 * 72
 
 INK = Color(0.17, 0.16, 0.14)
 CREAM = Color(1, 0.98, 0.93)
+PAPER = Color(0.995, 0.975, 0.93)
 GREEN = Color(0.18, 0.54, 0.29)
+RED = Color(0.72, 0.16, 0.14)
 MUTED = Color(0.44, 0.42, 0.36)
-
-STORY_SIZE = 34
 
 
 def _image(data: bytes) -> ImageReader:
-    # Re-encoded as JPEG, which reportlab copies into the PDF as-is: a
-    # smaller file and a faster build than compressing raw pixels.
+    """JPEG goes in as-is (reportlab copies it straight into the PDF, which
+    is fast); anything else is converted to JPEG first."""
+    if data[:3] == b"\xff\xd8\xff":
+        return ImageReader(BytesIO(data))
     jpeg = BytesIO()
-    Image.open(BytesIO(data)).convert("RGB").save(jpeg, "JPEG", quality=92)
+    Image.open(BytesIO(data)).convert("RGB").save(jpeg, "JPEG", quality=90)
     jpeg.seek(0)
     return ImageReader(jpeg)
 
 
 def _draw_cover(c: canvas.Canvas, img: ImageReader, x, y, w, h):
-    """Draw img scaled to fill the box (x, y, w, h), cropping the overflow."""
+    """Draw img scaled to fill the box, cropping the overflow."""
     iw, ih = img.getSize()
     scale = max(w / iw, h / ih)
     dw, dh = iw * scale, ih * scale
@@ -59,8 +57,7 @@ def _draw_cover(c: canvas.Canvas, img: ImageReader, x, y, w, h):
 
 
 def _draw_contain(c: canvas.Canvas, img: ImageReader, x, y, w, h, radius=0):
-    """Draw img as large as fits inside the box (x, y, w, h), uncropped and
-    centered, with optionally rounded corners."""
+    """Draw img as large as fits inside the box, uncropped and centered."""
     iw, ih = img.getSize()
     scale = min(w / iw, h / ih)
     dw, dh = iw * scale, ih * scale
@@ -73,31 +70,19 @@ def _draw_contain(c: canvas.Canvas, img: ImageReader, x, y, w, h, radius=0):
     c.restoreState()
 
 
-def _balanced_lines(text: str, size: float, max_width: float) -> list[str]:
-    """Wrap text, then narrow the box as far as possible without adding a
-    line, so the lines come out even instead of leaving one orphan word."""
-    lines = simpleSplit(text, FONT, size, max_width)
-    width = max_width
-    while width > max_width * 0.4:
-        narrower = simpleSplit(text, FONT, size, width - 10)
-        if len(narrower) > len(lines):
-            break
-        width -= 10
-    return simpleSplit(text, FONT, size, width)
-
-
-def _outlined_lines(
-    c: canvas.Canvas, lines, center_x, top_y, fill, outline, size=STORY_SIZE
-):
-    """Centered text with a thick outline behind it so it reads on any art."""
-    leading = size * 1.2
+def _outlined(c: canvas.Canvas, lines, center_x, top_y, fill, outline, size):
+    """Centered lines with a thick outline behind them, readable on art.
+    top_y is the top of the block; reportlab measures up from the bottom."""
+    leading = size * LEADING
     for render_mode, color in ((1, outline), (0, fill)):
+        if color is None:
+            continue
         c.saveState()
         c.setLineJoin(1)
-        c.setLineWidth(size * 0.24)
+        c.setLineWidth(size * 0.22)
         c.setStrokeColor(color)
         c.setFillColor(color)
-        y = top_y
+        y = top_y - size
         for line in lines:
             text = c.beginText()
             text.setFont(FONT, size)
@@ -109,131 +94,165 @@ def _outlined_lines(
         c.restoreState()
 
 
-# ---------- Text placement ----------
-#
-# A text block is a list of runs: (text, font size, fill color). It sits in
-# the top or bottom band of the page, MARGIN in from that edge. The page's
-# storyboard says which band it prefers; layout() moves it to the other band
-# if the preferred one would cover a face, and asks for a backing panel when
-# neither band is clear. The web viewer uses the same layout, so both match.
-
-PANEL_PAD = 14
-
-
-def _runs(spec: Page, name: str) -> list[tuple[str, float, Color]]:
-    if spec.number == 0:
-        return [(TITLE, 64, INK), (f"starring {name}", 34, GREEN)]
-    return [(spec.text, STORY_SIZE, CREAM if spec.dark else INK)]
-
-
-def _wrap_width(spec: Page) -> float:
-    return PAGE_W * (0.8 if spec.number == 0 else 0.78)
-
-
-def _block(spec: Page, name: str) -> tuple[list[tuple[list[str], float, Color]], float, float]:
-    """Wrapped runs, plus the block's width and height in points."""
-    wrapped, width, height = [], 0.0, 0.0
-    for text, size, color in _runs(spec, name):
-        lines = _balanced_lines(text, size, _wrap_width(spec))
-        wrapped.append((lines, size, color))
-        width = max([width] + [pdfmetrics.stringWidth(line, FONT, size) for line in lines])
-        height += size * 1.2 * len(lines)
-    return wrapped, width, height
-
-
-def text_box(spec: Page, name: str, zone: str) -> tuple[float, float, float, float]:
-    """Where the text block lands, as (top, left, bottom, right) fractions of
-    the page measured from its top-left corner (the same frame as faces)."""
-    _, width, height = _block(spec, name)
-    top = MARGIN if zone == "top" else PAGE_H - MARGIN - height
-    left = (PAGE_W - width) / 2
-    return top / PAGE_H, left / PAGE_W, (top + height) / PAGE_H, (left + width) / PAGE_W
-
-
-def _overlap(box, faces) -> float:
-    """Total area of faces (padded a little) that falls inside box."""
-    top, left, bottom, right = box
-    area = 0.0
-    for f_top, f_left, f_bottom, f_right in faces:
-        pad_y, pad_x = 0.02, 0.015
-        h = min(bottom, f_bottom + pad_y) - max(top, f_top - pad_y)
-        w = min(right, f_right + pad_x) - max(left, f_left - pad_x)
-        if h > 0 and w > 0:
-            area += h * w
-    return area
-
-
-def layout(spec: Page, name: str, faces) -> dict:
-    """Pick the band for this page's text: the storyboard's choice if it's
-    clear of faces, else the other band if that's clear, else whichever
-    covers less, on a backing panel so it stays readable."""
-    preferred = spec.text_zone
-    other = "bottom" if preferred == "top" else "top"
-    overlaps = {zone: _overlap(text_box(spec, name, zone), faces) for zone in (preferred, other)}
-    if overlaps[preferred] == 0:
-        return {"zone": preferred, "panel": False}
-    if overlaps[other] == 0:
-        return {"zone": other, "panel": False}
-    return {"zone": min(overlaps, key=overlaps.get), "panel": True}
-
-
-def _text_page(c: canvas.Canvas, spec: Page, name: str, art: bytes, placement: dict):
-    _draw_cover(c, _image(art), 0, 0, PAGE_W, PAGE_H)
-
-    wrapped, width, height = _block(spec, name)
-    top, _, _, _ = text_box(spec, name, placement["zone"])
-    y_top = PAGE_H - top * PAGE_H  # reportlab measures up from the bottom
-
-    dark = spec.dark and spec.number != 0
-    if placement["panel"]:
-        c.saveState()
-        c.setFillColor(INK if dark else CREAM)
-        c.setFillAlpha(0.72 if dark else 0.82)
-        c.roundRect(
-            (PAGE_W - width) / 2 - PANEL_PAD * 1.5, y_top - height - PANEL_PAD,
-            width + PANEL_PAD * 3, height + PANEL_PAD * 2, 18, stroke=0, fill=1,
-        )
-        c.restoreState()
-
-    # Each line's baseline sits one font size below the top of its line box.
-    y = y_top
-    for lines, size, color in wrapped:
-        outline = INK if color == CREAM else CREAM
-        _outlined_lines(c, lines, PAGE_W / 2, y - size, color, outline, size=size)
-        y -= size * 1.2 * len(lines)
-
-
-def _about_page(c: canvas.Canvas, about: dict, portrait: bytes):
-    c.setFillColor(CREAM)
+def _story_page(c: canvas.Canvas, art: bytes, plan: dict):
+    c.setFillColor(PAPER)
     c.rect(0, 0, PAGE_W, PAGE_H, stroke=0, fill=1)
 
-    # Portrait on the left, whole (it's a full-body image - cropping it to
-    # fill the box would cut off arms or feet).
+    ax, ay, aw, ah = plan["art"]
+    if plan["mode"] == "band" and aw < 1:  # shrunk to clear the text: never crop
+        _draw_contain(c, _image(art), ax * PAGE_W, PAGE_H - (ay + ah) * PAGE_H, aw * PAGE_W, ah * PAGE_H)
+    else:
+        _draw_cover(c, _image(art), ax * PAGE_W, PAGE_H - (ay + ah) * PAGE_H, aw * PAGE_W, ah * PAGE_H)
+
+    bx, by, bw, bh = plan["box"]
+    x, top, w, h = bx * PAGE_W, PAGE_H - by * PAGE_H, bw * PAGE_W, bh * PAGE_H
+    size = plan["size"]
+    on_art = plan["mode"] == "overlay"
+    dark_text = plan["color"] == "ink"
+    if on_art and plan.get("backing"):
+        c.saveState()
+        c.setFillColor(CREAM if dark_text else INK)
+        c.setFillAlpha(0.78)
+        c.roundRect(x, top - h, w, h, 16, stroke=0, fill=1)
+        c.restoreState()
+    pad = (h - len(plan["lines"]) * size * LEADING) / 2 if on_art else 0
+    fill = INK if dark_text else CREAM
+    outline = (CREAM if dark_text else INK) if on_art else None
+    _outlined(c, plan["lines"], x + w / 2, top - pad, fill, outline, size)
+
+
+# ---------- Cover ----------
+
+SKY_TOP = Color(0.75, 0.9, 1)
+SKY_BOTTOM = Color(0.94, 0.98, 0.91)
+SUN = Color(1, 0.79, 0.29)
+HILL = Color(0.62, 0.83, 0.62)
+HILL_FAR = Color(0.74, 0.89, 0.72)
+STALK = Color(0.2, 0.58, 0.3)
+LEAF = Color(0.29, 0.69, 0.36)
+PINE = Color(0.16, 0.42, 0.27)
+PINE_FAR = Color(0.36, 0.6, 0.45)
+TRUNK = Color(0.42, 0.29, 0.2)
+
+
+def _leaf(c, x, y, size, angle):
+    c.saveState()
+    c.translate(x, y)
+    c.rotate(angle)
+    c.setFillColor(LEAF)
+    path = c.beginPath()
+    path.moveTo(0, 0)
+    path.curveTo(size * 0.3, size * 0.45, size * 0.75, size * 0.45, size, 0)
+    path.curveTo(size * 0.75, -size * 0.45, size * 0.3, -size * 0.45, 0, 0)
+    c.drawPath(path, stroke=0, fill=1)
+    c.restoreState()
+
+
+def _bezier(points, t):
+    (x0, y0), (x1, y1), (x2, y2), (x3, y3) = points
+    u = 1 - t
+    return (u**3 * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t**3 * x3,
+            u**3 * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t**3 * y3)
+
+
+def _beanstalk(c):
+    stem_x = PAGE_W * 0.5
+    points = [(stem_x, PAGE_H * 0.1), (stem_x - 60, PAGE_H * 0.35), (stem_x + 70, PAGE_H * 0.6), (stem_x - 10, PAGE_H * 1.02)]
+    c.saveState()
+    c.setStrokeColor(STALK)
+    c.setLineCap(1)
+    c.setLineWidth(16)
+    stem = c.beginPath()
+    stem.moveTo(*points[0])
+    stem.curveTo(*points[1], *points[2], *points[3])
+    c.drawPath(stem, stroke=1, fill=0)
+    c.restoreState()
+    for i, t in enumerate((0.16, 0.3, 0.44, 0.58, 0.72, 0.86)):
+        x, y = _bezier(points, t)
+        _leaf(c, x, y, 60 - i * 4, 20 if i % 2 else 160)
+
+
+def _pine(c, x, base, height, color):
+    c.setFillColor(TRUNK)
+    c.rect(x - height * 0.03, base, height * 0.06, height * 0.15, stroke=0, fill=1)
+    c.setFillColor(color)
+    for i in range(3):
+        y0 = base + height * (0.12 + i * 0.22)
+        half = height * (0.32 - i * 0.07)
+        path = c.beginPath()
+        path.moveTo(x - half, y0)
+        path.lineTo(x + half, y0)
+        path.lineTo(x, y0 + height * 0.42)
+        path.close()
+        c.drawPath(path, stroke=0, fill=1)
+
+
+def _forest(c):
+    for x, h, color in ((0.44, 230, PINE_FAR), (0.56, 260, PINE_FAR), (0.5, 330, PINE), (0.04, 210, PINE_FAR), (0.97, 240, PINE)):
+        _pine(c, PAGE_W * x, PAGE_H * 0.12, h, color)
+
+
+def _cover_page(c, story: Story, name: str, portrait: bytes):
+    """A designed cover: no generated art, just shapes, the title and the
+    child's character reference in a frame."""
+    c.linearGradient(0, PAGE_H, 0, 0, (SKY_TOP, SKY_BOTTOM), extend=True)
+    c.setFillColor(SUN)
+    c.circle(PAGE_W * 0.94, PAGE_H * 0.92, 44, stroke=0, fill=1)
+    for color, base, rise in ((HILL_FAR, 0.2, 0.1), (HILL, 0.12, 0.08)):
+        c.setFillColor(color)
+        path = c.beginPath()
+        path.moveTo(0, 0)
+        path.lineTo(0, PAGE_H * base)
+        path.curveTo(PAGE_W * 0.3, PAGE_H * (base + rise), PAGE_W * 0.6, PAGE_H * (base - rise * 0.6),
+                     PAGE_W, PAGE_H * (base + rise * 0.5))
+        path.lineTo(PAGE_W, 0)
+        path.close()
+        c.drawPath(path, stroke=0, fill=1)
+    (_beanstalk if story.key == "jack" else _forest)(c)
+
+    text_x, text_w = MARGIN * 0.8, PAGE_W * 0.36
+    y = PAGE_H - MARGIN - 20
+    accent = GREEN if story.key == "jack" else RED
+    for text, size, color in ((story.title, 54, INK), (f"starring {name}", 32, accent)):
+        lines = wrap(text, size, text_w)
+        _outlined(c, lines, text_x + text_w / 2, y, color, CREAM, size)
+        y -= size * LEADING * len(lines) + 14
+
+    img = _image(portrait)
+    iw, ih = img.getSize()
+    box_w, box_h = PAGE_W * 0.34, PAGE_H * 0.68
+    scale = min(box_w / iw, box_h / ih)
+    w, h = iw * scale, ih * scale
+    x, y = PAGE_W * 0.76 - w / 2, PAGE_H * 0.12
+    c.setFillColor(CREAM)
+    c.roundRect(x - 10, y - 10, w + 20, h + 20, 26, stroke=0, fill=1)
+    _draw_contain(c, img, x, y, w, h, radius=18)
+
+
+# ---------- About Me ----------
+
+
+def _about_page(c, about: dict, portrait: bytes):
+    c.setFillColor(PAPER)
+    c.rect(0, 0, PAGE_W, PAGE_H, stroke=0, fill=1)
     frame_w, frame_h = PAGE_W * 0.38, PAGE_H - 2 * MARGIN
     _draw_contain(c, _image(portrait), MARGIN, MARGIN, frame_w, frame_h, radius=24)
 
     x = MARGIN * 2 + frame_w
     width = PAGE_W - x - MARGIN
     y = PAGE_H - MARGIN - 28
-
     c.setFillColor(GREEN)
     c.setFont(FONT, 28)
     c.drawString(x, y, "About Me")
     y -= 64
-
     c.setFillColor(INK)
-    name_size = 52
-    for line in simpleSplit(about["name"], FONT, name_size, width):
-        c.setFont(FONT, name_size)
+    for line in simpleSplit(about["name"], FONT, 52, width):
+        c.setFont(FONT, 52)
         c.drawString(x, y, line)
-        y -= name_size * 1.1
+        y -= 52 * 1.1
     y -= 18
-
-    for label, value in (
-        ("Age", about.get("age")),
-        ("Favorite things", about.get("favorites")),
-        ("All about me", about.get("about")),
-    ):
+    for label, value in (("Age", about.get("age")), ("Favorite things", about.get("favorites")),
+                         ("All about me", about.get("about"))):
         if not value:
             continue
         c.setFillColor(MUTED)
@@ -248,18 +267,16 @@ def _about_page(c: canvas.Canvas, about: dict, portrait: bytes):
         y -= 18
 
 
-def build_pdf(
-    pages: list[tuple[Page, bytes, dict]], about: dict, portrait: bytes
-) -> bytes:
-    """pages: (spec, art bytes, layout()) for the cover then each story page."""
+def build_pdf(story: Story, pages: list[tuple[bytes, dict]], about: dict, portrait: bytes) -> bytes:
+    """pages: (art bytes, layout plan) for story pages 1-20, in order."""
     out = BytesIO()
     c = canvas.Canvas(out, pagesize=(PAGE_W, PAGE_H))
-    c.setTitle(f"{TITLE}, starring {about['name']}")
-
-    for spec, art, placement in pages:
-        _text_page(c, spec, about["name"], art, placement)
+    c.setTitle(f"{story.title}, starring {about['name']}")
+    _cover_page(c, story, about["name"], portrait)
+    c.showPage()
+    for art, plan in pages:
+        _story_page(c, art, plan)
         c.showPage()
-
     _about_page(c, about, portrait)
     c.showPage()
     c.save()

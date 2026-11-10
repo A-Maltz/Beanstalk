@@ -1,57 +1,56 @@
 """
-Wraps the calls this app makes to Gemini:
+Every call this app makes to Gemini.
 
-1. make_reference() - turn the uploaded photo into one full-body character
-   reference of the child as Jack. This image is the single source of truth
-   for the child's clothes and look for the whole book.
-2. render_page()    - draw one storyboard page, passing that same reference
-   image, the original photo (so the face stays the child's, not a generic
-   cartoon's) and the book's style string, unchanged, every time.
-3. edit_page()      - change one thing on an already-drawn page instead of
-   regenerating it, so everything else on the page stays put.
-4. inspect_page()   - ask a fast text model where the faces are on a finished
-   page, so the story text can be placed where it won't cover one, and how
-   many beans it shows.
+Ahead of time (pregen.py, once per story, stored in the database):
+  make_character() - the character bible: one full-body picture of each
+                     character (the hero stand-in, Mother, the wolf, ...).
+  make_scene()     - each of the 20 pages, drawn with the stand-in child and
+                     the cast, from their bible pictures.
 
-The model never draws the story text: every prompt asks for no lettering,
-and the PDF layer adds the text afterwards.
+Per book (main.py):
+  make_hero()      - the child from the photo, as the story's hero, in the
+                     story's costume. The single source of truth for the
+                     child's look across the book.
+  place_hero()     - one edit per page: swap the stand-in in the pre-drawn
+                     scene for the child, keeping everything else.
+  analyze()        - look at a finished picture: where the faces and focus
+                     objects are (so text avoids them), whether the hero
+                     appears exactly once and looks like the child, any
+                     lettering or visible defects, and story counts (beans).
+  edit_page()      - change one thing on a page the person asked to fix.
 
-Every page image comes back exactly 4:3. The model sometimes copies the tall
-reference's shape and pads the picture with white or gray bars; those are
-trimmed off, a heavily padded page is redrawn once, and whatever is left is
-fitted to 4:3.
+The model never draws story text; the PDF/web layer adds it. Every picture
+comes back exactly the shape its template slot asks for: padding bars the
+model sometimes adds are trimmed, a heavily padded picture is redrawn once,
+and the rest is fitted to shape.
 
-Calls are retried only when Gemini says it is rate limited or temporarily
-unavailable. Safety blocks are never retried: the same prompt would just be
-blocked again.
+Calls are retried only when Gemini says it is rate limited or busy. Every
+call is reported to CALL_LOG with its token counts, for cost tracking.
 """
 
+import contextvars
+import hashlib
 import json
 import os
 import random
 import time
 from io import BytesIO
+from typing import Callable
 
 from google import genai
 from google.genai import errors, types
-from PIL import Image, ImageEnhance, ImageFilter, ImageOps, ImageStat
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps, ImageStat
 
-from story import CAST, Page
+import template
+from stories import STYLE, Story, StoryPage
 
-# The image model. gemini-2.5-flash-image is being retired. Flash Lite is the
-# cheapest (~$0.034/image); set GEMINI_IMAGE_MODEL=gemini-3.1-flash-image for
-# the full model (~$0.067/image) to compare quality.
+# Flash Lite is the cheapest image model; GEMINI_IMAGE_MODEL switches it.
 MODEL = os.environ.get("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-lite-image")
-# gemini-2.5-flash is closed to new API keys; this is its named successor.
-DETECT_MODEL = "gemini-3.8-flash"
-ASPECT_RATIO = "4:3"
-PAGE_ASPECT = 4 / 3
+DETECT_MODEL = os.environ.get("GEMINI_DETECT_MODEL", "gemini-3.8-flash")
 
-# Longest side of images sent to the model. Phone photos are far bigger than
-# the model needs, and bigger uploads only make the call slower.
+# Longest side of images sent to the model.
 MAX_INPUT_SIDE = 1536
-
-# A page that loses more than this share of its area to padding bars is
+# A picture that loses more than this share of its area to padding bars is
 # redrawn once rather than just cropped.
 MAX_BLANK_SHARE = 0.06
 
@@ -63,39 +62,60 @@ IDENTITY = (
     "moles. Stylize the rendering, not the features: do not swap in a "
     "generic cartoon face, and do not beautify, slim, or change their age."
 )
-
-# Spelled out because the style's "large expressive eyes" and any talk of
-# showing the face clearly can tip the model into a big-head caricature.
 PROPORTIONS = (
     "Use natural, true-to-life body proportions for their age, with a "
     "normal-sized head in proportion to the body."
 )
-
-# The reference image is tall; without this the model sometimes copies its
-# shape and pads the wide page with blank bars.
-FILL_FRAME = (
-    "Fill the entire wide 4:3 landscape frame edge to edge with the scene: "
-    "no borders, frames, white or gray margins, letterboxing or split panels."
-)
-
 NO_TEXT = (
     "Do not draw any text, letters, words, numbers, captions, signs, logos, "
     "speech bubbles or watermarks anywhere in the image."
 )
 
-# Rate limited / server busy: worth waiting and trying again.
+
+def _fill(aspect: str) -> str:
+    shape = {"4:3": "wide 4:3 landscape", "3:4": "tall 3:4 portrait", "16:9": "wide 16:9 panoramic"}[aspect]
+    return (f"Fill the entire {shape} frame edge to edge with the scene: no "
+            "borders, frames, white or gray margins, letterboxing or split panels.")
+
+
 RETRYABLE_CODES = {429, 500, 503, 504}
 ATTEMPTS = 3
-RETRY_WAIT_SECONDS = 4  # Doubled after each failed attempt.
+RETRY_WAIT_SECONDS = 4  # Doubled after each failed try.
 
 # FAKE_IMAGES=1 (in .env, never on Render) swaps every Gemini call for a
-# placeholder picture, so the app can be clicked through for free.
+# placeholder, so the app can be clicked through for free. Fake analysis
+# fails some pictures at random so the retry loop can be watched.
 FAKE_IMAGES = os.environ.get("FAKE_IMAGES") == "1"
-# Seconds each fake picture takes (plus up to half again at random), so the
-# progress page and parallel drawing can be watched in test mode.
 FAKE_SECONDS = float(os.environ.get("FAKE_SECONDS", "4"))
+FAKE_FAIL_RATE = float(os.environ.get("FAKE_FAIL_RATE", "0.3"))
 
 _client: genai.Client | None = None
+
+# Every call is reported to CALL_LOG (set by the app) with what it was for.
+# CALL_CONTEXT says which book, page, purpose and attempt the current call
+# belongs to; asyncio.to_thread copies context variables into the worker
+# thread, so parallel pages keep their own labels.
+CALL_CONTEXT: contextvars.ContextVar[dict] = contextvars.ContextVar("CALL_CONTEXT", default={})
+CALL_LOG: Callable[[dict], None] | None = None
+
+# What a fake call is logged as using, so cost pages have realistic numbers.
+FAKE_USAGE = {"image": (2600, 1290), "text": (2100, 300)}
+
+
+def _report(**fields) -> None:
+    if CALL_LOG is None:
+        return
+    try:
+        CALL_LOG({**CALL_CONTEXT.get(), **fields})
+    except Exception:
+        pass  # Cost logging must never break drawing.
+
+
+def _usage(response) -> tuple[int, int]:
+    meta = getattr(response, "usage_metadata", None)
+    if meta is None:
+        return 0, 0
+    return (meta.prompt_token_count or 0), (meta.candidates_token_count or 0)
 
 
 def _get_client() -> genai.Client:
@@ -117,14 +137,26 @@ def load_image(data: bytes) -> Image.Image:
 
 
 def _generate(model: str, contents: list, config: types.GenerateContentConfig):
-    """One generate_content call, retried on rate limits and server errors."""
+    """One generate_content call, retried on rate limits and server errors.
+    Every try is reported, failed ones too (they can still be billed)."""
     wait = RETRY_WAIT_SECONDS
     for attempt in range(1, ATTEMPTS + 1):
+        started = time.perf_counter()
         try:
-            return _get_client().models.generate_content(
-                model=model, contents=contents, config=config
+            response = _get_client().models.generate_content(model=model, contents=contents, config=config)
+            tokens_in, tokens_out = _usage(response)
+            images = sum(
+                1
+                for c in response.candidates or []
+                for p in (c.content.parts if c.content else None) or []
+                if p.inline_data is not None
             )
+            _report(model=model, input_tokens=tokens_in, output_tokens=tokens_out, images=images,
+                    ms=int((time.perf_counter() - started) * 1000), ok=True, transport_retry=attempt - 1)
+            return response
         except errors.APIError as exc:
+            _report(model=model, ms=int((time.perf_counter() - started) * 1000), ok=False,
+                    error=f"{exc.code}: {exc}"[:300], transport_retry=attempt - 1)
             if exc.code not in RETRYABLE_CODES:
                 raise
             if attempt == ATTEMPTS:
@@ -136,61 +168,71 @@ def _generate(model: str, contents: list, config: types.GenerateContentConfig):
             wait *= 2
 
 
-def _call_model(
-    prompt: str, *images: Image.Image, aspect_ratio: str = ASPECT_RATIO
-) -> tuple[str, bytes]:
-    """Send one prompt + reference images, return (mime_type, image_bytes)."""
+# ---------- Drawing ----------
+
+
+def _call_model(prompt: str, *images: Image.Image, aspect: str) -> bytes:
+    """One prompt + reference images in, one image's bytes out."""
     if FAKE_IMAGES:
-        time.sleep(FAKE_SECONDS * random.uniform(1, 1.5))
-        return _placeholder(aspect_ratio)
+        seconds = FAKE_SECONDS * random.uniform(1, 1.5)
+        time.sleep(seconds)
+        _report(model=MODEL, input_tokens=FAKE_USAGE["image"][0], output_tokens=FAKE_USAGE["image"][1],
+                images=1, ms=int(seconds * 1000), ok=True, fake=True)
+        return _placeholder(prompt, aspect, images[0] if images else None)
     response = _generate(
         MODEL,
         [prompt, *images],
         types.GenerateContentConfig(
             response_modalities=["IMAGE"],
-            image_config=types.ImageConfig(aspect_ratio=aspect_ratio),
+            image_config=types.ImageConfig(aspect_ratio=aspect),
         ),
     )
-
-    # A blocked request can come back with no candidates or no content at all.
     candidate = response.candidates[0] if response.candidates else None
     parts = candidate.content.parts if candidate and candidate.content else None
     for part in parts or []:
         if part.inline_data is not None:
-            return part.inline_data.mime_type, part.inline_data.data
-
+            return part.inline_data.data
     raise RuntimeError(
         "Gemini returned no image (likely blocked by a safety filter). "
         f"Text response: {response.text!r}"
     )
 
 
-def _placeholder(aspect_ratio: str) -> tuple[str, bytes]:
-    """A plain test picture in the requested shape, for FAKE_IMAGES mode."""
-    w, h = (int(n) for n in aspect_ratio.split(":"))
-    size = (1152, 864) if w > h else (864, 1152)
-    image = Image.new("RGB", size, (150, 190, 140))
-    sky = Image.linear_gradient("L").resize(size).point(lambda v: 255 - v)
-    image.paste((120, 180, 230), mask=sky)
+def _placeholder(prompt: str, aspect: str, base: Image.Image | None) -> bytes:
+    """Test-mode picture: a colored scene (hue from the prompt), with a marker
+    where the hero would be when an edit is asked for."""
+    w, h = (int(n) for n in aspect.split(":"))
+    size = (1152, round(1152 * h / w)) if w >= h else (round(1152 * w / h), 1152)
+    hue = int(hashlib.md5(prompt[:300].encode()).hexdigest()[:2], 16)
+    if base is not None and "Replace the" in prompt:
+        image = base.resize(size)
+        draw = ImageDraw.Draw(image)
+        cx, cy, r = size[0] * 0.3, size[1] * 0.6, size[1] * 0.12
+        draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(240, 190, 150), outline=(80, 50, 30), width=6)
+    else:
+        image = Image.new("RGB", size)
+        top = Image.new("RGB", size, ImageColor_hsv(hue / 255, 0.35, 0.95))
+        bottom = Image.new("RGB", size, ImageColor_hsv((hue / 255 + 0.3) % 1, 0.45, 0.65))
+        image.paste(top)
+        image.paste(bottom, mask=Image.linear_gradient("L").resize(size))
     out = BytesIO()
     image.save(out, "PNG")
-    return "image/png", out.getvalue()
+    return out.getvalue()
+
+
+def ImageColor_hsv(h, s, v):
+    import colorsys
+    return tuple(int(c * 255) for c in colorsys.hsv_to_rgb(h, s, v))
 
 
 def _is_blank_strip(strip: Image.Image) -> bool:
-    """A padding bar: flat (almost no variation) and a light, colorless gray
-    or white. Real sky has texture or color, so it doesn't match."""
+    """A padding bar: flat and a light, colorless gray or white."""
     stat = ImageStat.Stat(strip)
     r, g, b = stat.mean
-    return (
-        max(stat.stddev) < 6
-        and min(r, g, b) > 170
-        and max(r, g, b) - min(r, g, b) < 14
-    )
+    return max(stat.stddev) < 6 and min(r, g, b) > 170 and max(r, g, b) - min(r, g, b) < 14
 
 
 def _trim_bars(image: Image.Image) -> Image.Image:
-    """Crop off blank bars from each edge, never more than half the image."""
     w, h = image.size
     top, bottom, left, right = 0, h, 0, w
     while top < h // 2 and _is_blank_strip(image.crop((0, top, w, top + 1))):
@@ -204,20 +246,20 @@ def _trim_bars(image: Image.Image) -> Image.Image:
     return image.crop((left, top, right, bottom))
 
 
-def _fit_page(image: Image.Image) -> Image.Image:
-    """Make the picture exactly 4:3. Close to 4:3: crop the overflow. Far
-    off: center it whole over a blurred, enlarged copy of itself, rather than
-    cropping away heads or leaving blank space."""
+def _fit(image: Image.Image, aspect: str) -> Image.Image:
+    """Make the picture exactly the slot's shape: crop a little overflow, or
+    center it whole over a blurred copy of itself if it's far off."""
+    aw, ah = (int(n) for n in aspect.split(":"))
+    target = aw / ah
     w, h = image.size
-    if abs((w / h) / PAGE_ASPECT - 1) < 0.12:
-        if w / h > PAGE_ASPECT:
-            new_w = round(h * PAGE_ASPECT)
+    if abs((w / h) / target - 1) < 0.12:
+        if w / h > target:
+            new_w = round(h * target)
             return image.crop(((w - new_w) // 2, 0, (w - new_w) // 2 + new_w, h))
-        new_h = round(w / PAGE_ASPECT)
+        new_h = round(w / target)
         return image.crop((0, (h - new_h) // 2, w, (h - new_h) // 2 + new_h))
-
-    out_w = max(w, round(h * PAGE_ASPECT))
-    size = (out_w, round(out_w / PAGE_ASPECT))
+    out_w = max(w, round(h * target))
+    size = (out_w, round(out_w / target))
     backdrop = ImageOps.fit(image, size).filter(ImageFilter.GaussianBlur(40))
     backdrop = ImageEnhance.Brightness(backdrop).enhance(0.85)
     image = ImageOps.contain(image, size)
@@ -225,135 +267,212 @@ def _fit_page(image: Image.Image) -> Image.Image:
     return backdrop
 
 
-def _draw_page(prompt: str, *images: Image.Image) -> tuple[str, bytes]:
-    """Generate one page image and return it as an exactly-4:3 PNG."""
+def _draw(prompt: str, *images: Image.Image, aspect: str) -> bytes:
+    """Generate one picture and return it as a PNG of exactly `aspect`."""
     best, best_blank = None, 1.0
     for _ in range(2):
-        _, data = _call_model(prompt, *images)
-        raw = Image.open(BytesIO(data)).convert("RGB")
+        raw = Image.open(BytesIO(_call_model(prompt, *images, aspect=aspect))).convert("RGB")
         trimmed = _trim_bars(raw)
         blank = 1 - (trimmed.width * trimmed.height) / (raw.width * raw.height)
         if blank < best_blank:
             best, best_blank = trimmed, blank
         if blank <= MAX_BLANK_SHARE:
             break
-
     out = BytesIO()
-    _fit_page(best).save(out, "PNG")
-    return "image/png", out.getvalue()
+    _fit(best, aspect).save(out, "PNG")
+    return out.getvalue()
 
 
-def make_reference(
-    photo_bytes: bytes, style: str, *, outfit: str, accessory: str
-) -> tuple[str, bytes]:
-    photo = load_image(photo_bytes)
+def _cast_lines(story: Story, keys) -> str:
+    return "\n".join(f"- {story.character(k).name}: {story.character(k).description}" for k in keys)
 
-    accessory_text = f", with {accessory}" if accessory else ""
+
+def make_character(story: Story, key: str, hero_bytes: bytes | None = None) -> bytes:
+    """A bible picture: one character, full body, on plain gray."""
+    character = story.character(key)
     prompt = (
-        "Create a character reference image of the child in this photo as "
-        "Jack, the hero of a Jack and the Beanstalk picture book.\n"
-        f"Art style: {style}\n"
+        f"Character design sheet for a {story.title} picture book: "
+        f"{character.description}.\n"
+        f"Art style: {STYLE}\n"
+        "Pose: full body from head to feet, standing, three-quarter view, "
+        "friendly, evenly lit, on a plain light-gray background. One character "
+        f"only. {PROPORTIONS}\n{NO_TEXT}"
+    )
+    images = [load_image(hero_bytes)] if hero_bytes else []
+    if images:
+        prompt += "\nMatch the art style of the attached picture exactly."
+    return _draw(prompt, *images, aspect="3:4")
+
+
+def make_scene(story: Story, page: StoryPage, refs: dict[str, bytes]) -> bytes:
+    """A page drawn ahead of time, with the hero stand-in and the cast,
+    each matched to their bible picture."""
+    slot = template.slot(page.number)
+    keys = (["hero"] if page.hero else []) + list(page.cast)
+    images = [load_image(refs[k]) for k in keys if k in refs]
+    named = [k for k in keys if k in refs]
+    ref_lines = "\n".join(
+        f"Image {i + 1} shows {story.character(k).name}." for i, k in enumerate(named)
+    )
+    hero_line = (
+        f"The hero (the child in image 1, wearing {story.costume}): {page.hero}. "
+        "The hero appears exactly once."
+        if page.hero else "The hero is not in this picture."
+    )
+    prompt = (
+        f"Illustration for page {page.number} of a children's picture book of {story.title}.\n"
+        f"Art style: {STYLE}\n"
+        f"Scene: {page.scene}\n"
+        f"{hero_line}\n"
+        + (f"Other characters (draw each exactly as in their image, once):\n{_cast_lines(story, page.cast)}\n" if page.cast else "")
+        + (f"{ref_lines}\n" if ref_lines else "")
+        + f"Light and palette: {page.light}\n"
+        f"Composition: {slot.quiet_prompt} Make sure these are clearly visible: {', '.join(page.focus)}.\n"
+        f"{_fill(slot.aspect)}\n{PROPORTIONS}\n{NO_TEXT}"
+    )
+    return _draw(prompt, *images, aspect=slot.aspect)
+
+
+def make_hero(photo_bytes: bytes, story: Story) -> bytes:
+    """The child from the photo as this story's hero: full body, in the
+    costume, on plain gray. Every page copies this."""
+    prompt = (
+        f"Create a character reference image of the child in this photo as the "
+        f"hero of a {story.title} picture book.\n"
+        f"Art style: {STYLE}\n"
         f"Identity: {IDENTITY}\n"
-        f"Clothes: {outfit}{accessory_text}.\n"
+        f"Clothes: {story.costume}.\n"
         "Pose: full body from head to feet, standing, facing the viewer, arms "
         "relaxed, a friendly natural smile, evenly front-lit, on a plain "
         f"light-gray background. {PROPORTIONS} Render the face crisply, in "
         f"high detail.\n{NO_TEXT}"
     )
-    return _call_model(prompt, photo, aspect_ratio="3:4")
+    return _draw(prompt, load_image(photo_bytes), aspect="3:4")
 
 
-def render_page(
-    reference_bytes: bytes, photo_bytes: bytes, page: Page, style: str
-) -> tuple[str, bytes]:
-    reference = load_image(reference_bytes)
-    photo = load_image(photo_bytes)
-
-    cast = "\n".join(f"- {CAST[key]}" for key in page.cast)
-    cast_text = f"Other characters:\n{cast}\n" if cast else ""
-    where = "the front cover" if page.number == 0 else f"page {page.number}"
+def place_hero(scene: bytes, hero: bytes, photo: bytes, story: Story, page: StoryPage,
+               problems: list[str] | None = None) -> bytes:
+    """Swap the stand-in child in a pre-drawn scene for this book's child."""
+    slot = template.slot(page.number)
+    fix = ""
+    if problems:
+        fix = "The last attempt had these problems; avoid them: " + "; ".join(problems) + "\n"
     prompt = (
-        f"Full-bleed illustration for {where} of a children's "
-        "picture book of Jack and the Beanstalk.\n"
-        f"Art style: {style}\n"
-        "Jack: the child shown in both images. The first image is the "
-        "character reference: match its art style, hair and exactly the same "
-        "clothes - do not redesign the character or change the outfit. The "
-        "second image is a real photo of the same child: use it for the "
-        f"face. {IDENTITY} {PROPORTIONS}\n"
-        f"{cast_text}"
-        f"Scene: {page.scene}\n"
-        f"Jack on this page: {page.jack}\n"
-        f"Light and palette: {page.light}\n"
-        f"Text space: {page.text_zone_prompt} Story text will be added "
-        "there later, so keep every face out of that area.\n"
-        f"Framing: {FILL_FRAME}\n"
-        f"{NO_TEXT}"
+        "Image 1 is a finished page from a children's picture book. Replace the "
+        f"child hero in it (the child wearing {story.costume}) with the child "
+        "shown in image 2, the character reference. Image 3 is a real photo of "
+        "that same child: use it for the face.\n"
+        f"Keep the hero's exact position, size in the frame, pose, action and "
+        f"expression ({page.hero}), and keep the costume.\n"
+        "Change nothing else: every other character, the background, "
+        "composition, camera, lighting and colors stay exactly as they are. "
+        "The hero appears exactly once.\n"
+        f"{IDENTITY} {PROPORTIONS}\nArt style: {STYLE}\n{fix}"
+        f"{_fill(slot.aspect)}\n{NO_TEXT}"
     )
-    return _draw_page(prompt, reference, photo)
+    return _draw(prompt, load_image(scene), load_image(hero), load_image(photo), aspect=slot.aspect)
 
 
-def edit_page(
-    page_bytes: bytes,
-    reference_bytes: bytes,
-    photo_bytes: bytes,
-    style: str,
-    instruction: str,
-) -> tuple[str, bytes]:
-    page_image = load_image(page_bytes)
-    reference = load_image(reference_bytes)
-    photo = load_image(photo_bytes)
-
+def edit_page(page_bytes: bytes, hero: bytes, photo: bytes, aspect: str, instruction: str) -> bytes:
+    """Change one thing on a finished page, keeping everything else."""
     prompt = (
-        "Edit the first image. Change only this: "
-        f"{instruction.rstrip('.')}.\n"
+        f"Edit the first image. Change only this: {instruction.rstrip('.')}.\n"
         "Keep everything else exactly as it is - composition, camera, "
-        f"lighting, palette, background and the empty text area. Art style: "
-        f"{style} Jack must still match the character reference (second "
-        "image) in hair and clothes, and the real child in the photo (third "
-        f"image) in the face.\n{FILL_FRAME}\n{NO_TEXT}"
+        f"lighting, palette and background. Art style: {STYLE} The hero must "
+        "still match the character reference (second image) in hair and "
+        "clothes, and the real child in the photo (third image) in the face.\n"
+        f"{_fill(aspect)}\n{NO_TEXT}"
     )
-    return _draw_page(prompt, page_image, reference, photo)
+    return _draw(prompt, load_image(page_bytes), load_image(hero), load_image(photo), aspect=aspect)
+
+
+# ---------- Checking ----------
 
 
 def _boxes(items) -> list[tuple[float, float, float, float]]:
-    boxes = []
+    out = []
     for item in items or []:
-        y0, x0, y1, x1 = (min(max(v / 1000, 0.0), 1.0) for v in item["box_2d"])
-        boxes.append((y0, x0, y1, x1))
-    return boxes
+        try:
+            y0, x0, y1, x1 = (min(max(float(v) / 1000, 0.0), 1.0) for v in item["box_2d"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if y1 > y0 and x1 > x0:
+            out.append((y0, x0, y1, x1))
+    return out
 
 
-def inspect_page(image_bytes: bytes) -> dict:
-    """Look at a finished page with a fast text model. Returns
-    {"faces": [...], "text": [...], "beans": n}: boxes (top, left, bottom,
-    right), as fractions of the image, around every face or head and around
-    any lettering the model drew despite being told not to - so the story
-    text can avoid both - and how many beans are in the picture."""
-    prompt = (
-        "Look carefully at this illustration and return JSON with three lists:\n"
-        '- "faces": every face or head of a person or animal, including small '
-        "ones in the background and heads seen from behind.\n"
-        '- "beans": every single bean or seed visible anywhere, whether in a '
-        "hand, in the air or on the ground. List each bean separately, even "
-        "if they are close together.\n"
-        '- "text": every patch of written letters, words, numbers or signs '
-        "drawn in the picture (not shapes or patterns that merely look like "
-        "writing).\n"
-        'Each item is {"box_2d": [ymin, xmin, ymax, xmax]} on a 0-1000 scale. '
-        "Use [] when there are none."
-    )
+def analyze(image_bytes: bytes, story: Story, page: StoryPage, hero_ref: bytes | None) -> dict:
+    """Look at one finished picture. Returns boxes (top, left, bottom, right
+    as fractions of the picture) for faces, focus objects, the hero and any
+    lettering; how much the hero looks like the reference (1-5); story
+    counts; visible defects; and a verdict: problems (empty = pass) and a
+    score for picking the best of several attempts."""
     if FAKE_IMAGES:
-        return {"faces": [], "text": [], "beans": None}
-    response = _generate(
-        DETECT_MODEL,
-        [prompt, load_image(image_bytes)],
-        types.GenerateContentConfig(response_mime_type="application/json"),
-    )
-    found = json.loads(response.text or "{}")
-    return {
-        "faces": _boxes(found.get("faces")),
-        "text": _boxes(found.get("text")),
-        "beans": len(found.get("beans") or []),
-    }
+        _report(model=DETECT_MODEL, input_tokens=FAKE_USAGE["text"][0], output_tokens=FAKE_USAGE["text"][1],
+                ms=0, ok=True, fake=True)
+        time.sleep(0.3)
+        fail = random.random() < FAKE_FAIL_RATE
+        found = {
+            "faces": [(0.48, 0.24, 0.72, 0.36)] if page.hero else [],
+            "focus": [], "hero": [(0.45, 0.2, 0.9, 0.4)] if page.hero else [],
+            "lettering": [], "likeness": 2 if fail else 4,
+            "count": page.count[1] if page.count else None, "defects": [],
+        }
+        return _verdict(found, page, hero_ref is not None)
 
+    focus_list = "\n".join(f"  - {f}" for f in page.focus) or "  (none)"
+    count_line = (f'- "count": how many {page.count[0]} are visible (count each one separately).\n'
+                  if page.count else "")
+    hero_line = (
+        f'- "hero": a box around every child wearing {story.costume}. '
+        f'- "likeness": 1-5, how clearly that child is the same child as in the second image '
+        "(5 = unmistakably the same face, hair and skin tone; 1 = a different child). 0 if no such child.\n"
+        if page.hero else
+        '- "hero": a box around any child in the picture ([] if none).\n- "likeness": 0.\n'
+    )
+    prompt = (
+        "You are checking an illustration for a children's picture book. Return JSON:\n"
+        '- "faces": every face or head of a person or animal, including small ones and heads seen from behind.\n'
+        f'- "focus": for each of these, a box around it if it is visible:\n{focus_list}\n'
+        f"{hero_line}"
+        '- "lettering": any written letters, words, numbers or signs drawn in the picture.\n'
+        f"{count_line}"
+        '- "defects": short descriptions of clearly visible mistakes only: extra or missing limbs or '
+        "fingers, a malformed or melted face, the same character drawn twice, a character cut in half. "
+        "[] if none.\n"
+        'Each box is {"box_2d": [ymin, xmin, ymax, xmax]} on a 0-1000 scale. Use [] when there are none.'
+    )
+    contents = [prompt, load_image(image_bytes)]
+    if hero_ref and page.hero:
+        contents.append(load_image(hero_ref))
+    response = _generate(DETECT_MODEL, contents,
+                         types.GenerateContentConfig(response_mime_type="application/json"))
+    raw = json.loads(response.text or "{}")
+    found = {
+        "faces": _boxes(raw.get("faces")),
+        "focus": _boxes(raw.get("focus")),
+        "hero": _boxes(raw.get("hero")),
+        "lettering": _boxes(raw.get("lettering")),
+        "likeness": int(raw.get("likeness") or 0),
+        "count": raw.get("count"),
+        "defects": [str(d) for d in raw.get("defects") or []][:5],
+    }
+    return _verdict(found, page, hero_ref is not None)
+
+
+def _verdict(found: dict, page: StoryPage, check_likeness: bool) -> dict:
+    problems = []
+    if page.hero:
+        n = len(found["hero"])
+        if n != 1:
+            problems.append("the hero is missing" if n == 0 else f"the hero appears {n} times")
+        if check_likeness and n and found["likeness"] < 3:
+            problems.append("the hero doesn't look enough like the child in the photo")
+    if found["lettering"]:
+        problems.append("there is lettering drawn in the picture")
+    if page.count and found["count"] is not None and int(found["count"]) != page.count[1]:
+        problems.append(f"it shows {found['count']} {page.count[0]}, the story says {page.count[1]}")
+    problems += found["defects"]
+    found["problems"] = problems
+    found["score"] = (found["likeness"] if page.hero else 5) * 2 - 4 * len(problems)
+    return found

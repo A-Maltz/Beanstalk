@@ -1,152 +1,146 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Drawing your book</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v={{ static_version }}">
-</head>
-<body>
-    {% include "_account.html" %}
-    <header class="hero hero-small">
-        <div class="hero-inner">
-            <span class="hero-badge">🌱 Growing your book</span>
-            {% if fake_images %}<span class="hero-badge test-badge">🧪 Test mode: placeholder pictures, no Gemini calls</span>{% endif %}
-            <h1>Jack and the Beanstalk, starring {{ about.name }}</h1>
-            <p id="headline">{% if status == "failed" %}This book couldn't be drawn.{% else %}Each picture is drawn separately, several at once. You can leave this page: the book is saved and will be on your shelf.{% endif %}</p>
-        </div>
-    </header>
+{% extends "base.html" %}
+{% block title %}Drawing {{ about.name }}'s book{% endblock %}
+{% block content %}
+<main class="page">
+    <div class="page-head">
+        <h1>{{ story.title }}, starring {{ about.name }}</h1>
+        <p id="headline">{% if status == "failed" %}This book couldn't be drawn. Your {{ price | dollars }} has been put back on your balance.{% else %}Every page is drawn at the same time and checked as it finishes. You can leave this page: the book is saved to your shelf.{% endif %}</p>
+    </div>
 
-    <main>
-        <section class="card">
-            <div class="overall">
-                <p class="overall-label" id="overall-label" aria-live="polite">
-                    {{ steps | selectattr("status", "in", ["done", "error"]) | list | length }} of {{ steps | length }} pictures done
-                </p>
-                <div class="progress progress-wide" role="progressbar" aria-labelledby="overall-label"
-                     aria-valuemin="0" aria-valuemax="{{ steps | length }}">
-                    <div class="progress-bar progress-manual" id="overall-bar"></div>
-                </div>
-            </div>
-
-            <ol class="steps" id="steps">
-                {% for step in steps %}
-                <li class="step-row is-{{ step.status }}" data-key="{{ step.key }}">
-                    <div class="step-thumb">
-                        {% if step.image %}<img src="{{ step.image }}" alt="">{% else %}<span class="step-icon" aria-hidden="true"></span>{% endif %}
-                    </div>
-                    <div class="step-main">
-                        <div class="step-head">
-                            <span class="step-label">{{ step.label }}</span>
-                            <span class="step-state"></span>
-                        </div>
-                        <div class="progress progress-step"><div class="progress-bar progress-manual"></div></div>
-                        <p class="step-error"{% if not step.error %} hidden{% endif %}>{{ step.error }}</p>
-                    </div>
-                </li>
-                {% endfor %}
-            </ol>
-
-            {% if status == "failed" %}
-            <p class="field-error">{{ error }}</p>
-            <div class="again"><a class="btn btn-primary btn-big" href="/">Try another photo</a></div>
-            {% endif %}
-        </section>
-    </main>
-
-    <script>
-        const bookId = {{ book_id | tojson }};
-        let expected = {{ expected_seconds | tojson }};
-        const rows = new Map([...document.querySelectorAll(".step-row")].map((li) => [li.dataset.key, li]));
-        const overallBar = document.getElementById("overall-bar");
-        const overallLabel = document.getElementById("overall-label");
-        const STATE_TEXT = {
-            pending: "Waiting",
-            drawing: "Drawing...",
-            checking: "Checking the picture...",
-            done: "Done ✓",
-            error: "Didn't draw",
-        };
-        // Per row: when (on this browser's clock) it started drawing, so
-        // its bar can creep forward between polls.
-        const startedAt = new Map();
-
-        function paintRow(li, step) {
-            li.className = `step-row is-${step.status}`;
-            li.querySelector(".step-state").textContent = STATE_TEXT[step.status] || step.status;
-            const bar = li.querySelector(".progress-step .progress-bar");
-
-            if (step.status === "drawing" || step.status === "checking") {
-                if (step.elapsed != null && !startedAt.has(step.key)) {
-                    startedAt.set(step.key, performance.now() - step.elapsed * 1000);
-                } else if (!startedAt.has(step.key)) {
-                    startedAt.set(step.key, performance.now());
-                }
-            } else {
-                startedAt.delete(step.key);
-            }
-            if (step.status === "pending") bar.style.width = "0%";
-            if (step.status === "done" || step.status === "error") bar.style.width = "100%";
-            if (step.status === "checking") bar.style.width = "92%";
-
-            const thumb = li.querySelector(".step-thumb");
-            if (step.image && !thumb.querySelector("img")) {
-                thumb.innerHTML = "";
-                const img = document.createElement("img");
-                img.src = step.image;
-                img.alt = "";
-                thumb.append(img);
-            }
-            const error = li.querySelector(".step-error");
-            error.textContent = step.error || "";
-            error.hidden = !step.error;
-        }
-
-        // Pictures that are drawing fill toward 85% over the time one
-        // usually takes, then wait there until the server says done.
-        function tick() {
-            const now = performance.now();
-            for (const [key, t0] of startedAt) {
-                const li = rows.get(key);
-                if (!li || !li.classList.contains("is-drawing")) continue;
-                const fraction = 1 - Math.exp(-((now - t0) / 1000) / expected);
-                li.querySelector(".progress-step .progress-bar").style.width = `${Math.min(85, 5 + fraction * 85)}%`;
-            }
-            requestAnimationFrame(tick);
-        }
-
-        async function poll() {
-            try {
-                const response = await fetch(`/book/${bookId}/status`, { cache: "no-store" });
-                if (response.status === 401) { location.href = "/login"; return; }
-                const data = await response.json();
-                expected = data.expected_seconds || expected;
-                data.steps.forEach((step) => { const li = rows.get(step.key); if (li) paintRow(li, step); });
-                overallBar.style.width = `${(data.done / data.total) * 100}%`;
-                overallBar.parentElement.setAttribute("aria-valuenow", data.done);
-                overallLabel.textContent = `${data.done} of ${data.total} pictures done`;
-                if (data.status !== "generating") {
-                    // Ready (or failed): the same URL now shows the book.
-                    setTimeout(() => location.reload(), data.status === "ready" ? 600 : 0);
-                    return;
-                }
-            } catch (err) {
-                overallLabel.textContent = "Lost touch with the server, retrying...";
-            }
-            setTimeout(poll, 1500);
-        }
-
-        {% if status == "generating" %}
-        requestAnimationFrame(tick);
-        poll();
-        {% else %}
-        overallBar.style.width = "100%";
+    <section class="card">
+        <div class="overall-label"><span id="stage-now">Starting…</span><span id="percent">0%</span></div>
+        <div class="bar" role="progressbar" aria-labelledby="stage-now" aria-valuemin="0" aria-valuemax="100"><div id="overall"></div></div>
+        <ol class="stages" id="stages">
+            {% for st in stages %}
+            <li class="stage is-{{ st.state }}" data-key="{{ st.key }}">
+                <span class="stage-dot" aria-hidden="true"></span>
+                <span class="stage-label">{{ st.label }}</span>
+                <span class="stage-count">{{ st.count }}</span>
+            </li>
+            {% endfor %}
+        </ol>
+        {% if status == "failed" %}
+        <div class="alert alert-error" style="margin-top:1rem">{{ error }}</div>
+        <a class="btn btn-primary" href="/">Try another photo</a>
         {% endif %}
-        // First paint from the server's snapshot.
-        {{ steps | tojson }}.forEach((step) => { const li = rows.get(step.key); if (li) paintRow(li, step); });
-    </script>
-</body>
-</html>
+    </section>
+
+    <section class="card">
+        <h2>Pages</h2>
+        <p class="muted small">A page that fails its check (wrong face, the hero twice, lettering, a visible mistake) is redrawn, up to 3 times. The tile shows which try it's on.</p>
+        <div class="tiles" id="tiles">
+            {% for t in tiles %}
+            <div class="tile is-{{ t.status }}" data-number="{{ t.number }}">
+                <div class="tile-bar"><div></div></div>
+                {% if t.thumb %}<img src="{{ t.thumb }}" alt="Page {{ t.number }}">{% else %}<div class="tile-empty">Waiting</div>{% endif %}
+                <div class="tile-cap"><span>Page {{ t.number }}</span><span class="badge badge-muted"></span></div>
+            </div>
+            {% endfor %}
+        </div>
+    </section>
+</main>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    const bookId = {{ book_id | tojson }};
+    let expected = {{ expected_seconds | tojson }};
+    const tiles = new Map([...document.querySelectorAll(".tile")].map((el) => [Number(el.dataset.number), el]));
+    const stageEls = new Map([...document.querySelectorAll(".stage")].map((el) => [el.dataset.key, el]));
+    const overall = document.getElementById("overall");
+    const percent = document.getElementById("percent");
+    const stageNow = document.getElementById("stage-now");
+    const startedAt = new Map();
+
+    function badgeFor(t) {
+        if (!t.hero) return ["Pre-drawn", "badge-muted"];
+        if (t.status === "done") {
+            const best = t.attempt > 1 && t.chosen && t.chosen !== t.attempt ? ` · kept ${t.chosen}` : "";
+            return [`✓ Try ${t.attempt}${best}`, t.problems.length ? "badge-warn" : ""];
+        }
+        if (t.status === "error") return [`Failed ×${t.attempt}`, "badge-error"];
+        if (t.status === "drawing") return [`Try ${t.attempt} of 3`, t.attempt > 1 ? "badge-warn" : "badge-muted"];
+        if (t.status === "checking") return [`Try ${t.attempt} · check`, "badge-muted"];
+        return ["Waiting", "badge-muted"];
+    }
+
+    function paintTile(t) {
+        const el = tiles.get(t.number);
+        if (!el) return;
+        el.className = `tile is-${t.status}`;
+        const [text, cls] = badgeFor(t);
+        const badge = el.querySelector(".badge");
+        badge.textContent = text;
+        badge.className = `badge ${cls}`;
+        el.title = t.problems.length ? "Still not perfect: " + t.problems.join("; ") : (t.error || "");
+        if (t.thumb) {
+            const img = el.querySelector("img");
+            if (!img || img.getAttribute("src") !== t.thumb) {
+                el.querySelector(".tile-empty")?.remove();
+                img?.remove();
+                const fresh = document.createElement("img");
+                fresh.src = t.thumb;
+                fresh.alt = `Page ${t.number}`;
+                el.insertBefore(fresh, el.querySelector(".tile-cap"));
+            }
+        } else {
+            const empty = el.querySelector(".tile-empty");
+            if (empty) empty.textContent = t.status === "pending" ? "Waiting" : t.status === "error" ? "Didn't draw" : t.status === "checking" ? "Checking…" : "Drawing…";
+        }
+        const bar = el.querySelector(".tile-bar > div");
+        if (t.status === "drawing" || t.status === "checking") {
+            const key = `${t.number}:${t.attempt}`;
+            if (!startedAt.has(key)) startedAt.set(key, performance.now() - (t.elapsed && t.attempt === 1 ? t.elapsed * 1000 : 0));
+            el.dataset.key = key;
+            if (t.status === "checking") bar.style.width = "92%";
+        } else {
+            delete el.dataset.key;
+            bar.style.width = t.status === "pending" ? "0%" : "100%";
+        }
+    }
+
+    function tick() {
+        const now = performance.now();
+        for (const el of tiles.values()) {
+            if (!el.classList.contains("is-drawing") || !el.dataset.key) continue;
+            const t0 = startedAt.get(el.dataset.key) ?? now;
+            const f = 1 - Math.exp(-((now - t0) / 1000) / expected);
+            el.querySelector(".tile-bar > div").style.width = `${Math.min(85, 4 + f * 85)}%`;
+        }
+        requestAnimationFrame(tick);
+    }
+
+    function paint(data) {
+        data.tiles.forEach(paintTile);
+        let active = null;
+        data.stages.forEach((st) => {
+            const el = stageEls.get(st.key);
+            el.className = `stage is-${st.state}`;
+            el.querySelector(".stage-count").textContent = st.count;
+            if (st.state === "active" && !active) active = st.label;
+        });
+        stageNow.textContent = data.status === "failed" ? "Stopped" : active || (data.stage === "done" ? "Done" : "Starting…");
+        const pct = Math.round(data.fraction * 100);
+        overall.style.width = pct + "%";
+        overall.parentElement.setAttribute("aria-valuenow", pct);
+        percent.textContent = pct + "%";
+    }
+
+    async function poll() {
+        try {
+            const r = await fetch(`/book/${bookId}/status`, { cache: "no-store" });
+            if (r.status === 401) { location.href = "/login"; return; }
+            const data = await r.json();
+            expected = data.expected_seconds || expected;
+            paint(data);
+            if (data.status !== "generating") { setTimeout(() => location.reload(), 500); return; }
+        } catch (err) {
+            stageNow.textContent = "Reconnecting…";
+        }
+        setTimeout(poll, 1000);
+    }
+
+    paint({{ {"tiles": tiles, "stages": stages, "status": status, "stage": stage, "fraction": fraction} | tojson }});
+    {% if status == "generating" %}requestAnimationFrame(tick); poll();{% endif %}
+</script>
+{% endblock %}

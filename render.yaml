@@ -25,5 +25,12 @@ services:
         sync: false
       - key: SESSION_SECRET
         generateValue: true
+      # Stripe TEST key (sk_test_...). Never commit it: GitHub reports
+      # pushed Stripe keys and Stripe revokes them.
+      - key: STRIPE_SECRET_KEY
+        sync: false
       - key: BOOKS_PER_DAY
-        value: "5"
+        value: "10"
+      # Image calls in flight at once (all 20 pages of a book by default).
+      - key: MAX_PARALLEL_IMAGES
+        value: "20"

@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% set nav = "wallet" %}
+{% block title %}Wallet{% endblock %}
+{% block content %}
+<main class="page">
+    <div class="page-head">
+        <h1>Wallet</h1>
+        <p>Add funds by card, and each book takes {{ price | dollars }} from your balance. This is Stripe's test mode: use card <strong>4242 4242 4242 4242</strong>, any future date, any CVC. No real money moves.</p>
+    </div>
+
+    {% if message %}<div class="alert {% if 'refused' in message or "couldn't" in message or 'low' in message %}alert-warn{% else %}alert-ok{% endif %}">{{ message }}</div>{% endif %}
+
+    <div class="stat-row">
+        <div class="stat">
+            <div class="stat-label">Balance</div>
+            <div class="stat-value good">{{ balance | dollars }}</div>
+            <div class="small muted">{{ (balance // price) if price else 0 }} book{{ "s" if (balance // price) != 1 }} worth</div>
+        </div>
+        <div class="stat" style="grid-column: span 2">
+            <div class="stat-label">Add funds</div>
+            {% if stripe_ready %}
+            <form class="top-ups" action="/wallet/fund" method="post" style="margin-top:0.4rem">
+                {% for amount in top_ups %}
+                <button class="btn {% if loop.index == 2 %}btn-primary{% else %}btn-ghost{% endif %}" name="amount" value="{{ amount }}">{{ amount | dollars }}</button>
+                {% endfor %}
+            </form>
+            <p class="small muted" style="margin:0.5rem 0 0">You'll go to Stripe's secure checkout page and come straight back.</p>
+            {% else %}
+            <p class="alert alert-warn" style="margin:0.4rem 0 0">Payments aren't set up on this server.</p>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="section-title"><h2>Transaction history</h2><span class="muted small">Every credit and debit, newest first</span></div>
+    <div class="card table-wrap">
+        {% if history %}
+        <table>
+            <thead><tr><th>Date</th><th>What</th><th>Status</th><th class="num">Amount</th><th class="num">Balance</th><th></th></tr></thead>
+            <tbody>
+            {% for t in history %}
+            <tr class="{% if not t.counted %}not-counted{% endif %}">
+                <td style="white-space:nowrap">{{ t.when.strftime("%b") }} {{ t.when.day }}, {{ t.when.strftime("%H:%M") }}</td>
+                <td>
+                    {{ t.description }}
+                    {% if t.book_id %}<br><a class="small" href="/book/{{ t.book_id }}">{{ t.book_name or "a deleted book" }}</a>{% endif %}
+                    {% if t.stripe_id and t.kind in ("deposit", "refund") %}<br><span class="small muted">Stripe {{ t.stripe_id[:14] }}…</span>{% endif %}
+                </td>
+                <td>
+                    {% if t.status == "completed" %}<span class="badge">{{ "Processed" if t.kind == "refund" else "Done" }}</span>
+                    {% elif t.status == "pending" %}<span class="badge badge-warn">Waiting for Stripe</span>
+                    {% elif t.status == "requested" %}<span class="badge badge-warn">Requested</span>
+                    {% else %}<span class="badge badge-error">Failed</span>{% endif %}
+                </td>
+                <td class="num {% if t.amount > 0 %}plus{% else %}minus{% endif %}">{% if t.amount > 0 %}+{% endif %}{{ t.amount | dollars }}</td>
+                <td class="num">{% if t.balance_after is not none %}{{ t.balance_after | dollars }}{% else %}<span class="muted">not counted</span>{% endif %}</td>
+                <td>
+                    {% if t.kind == "deposit" and t.status == "completed" and t.refundable > 0 %}
+                    <form action="/wallet/refund/{{ t.id }}" method="post" onsubmit="return confirm('Refund {{ t.refundable | dollars }} to your card? It comes off your balance now.');">
+                        <button class="btn btn-ghost btn-small" type="submit">Refund {{ t.refundable | dollars }}</button>
+                    </form>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <p class="muted" style="margin:0">Nothing yet. Add funds to make your first book.</p>
+        {% endif %}
+    </div>
+    <p class="small muted">A refund to your card is requested first (it comes off your balance straight away), then processed through Stripe. A book refund puts that book's {{ price | dollars }} back on your balance.</p>
+</main>
+{% endblock %}
