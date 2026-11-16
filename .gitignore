@@ -6,3 +6,6 @@ __pycache__/
 beanstalk.db
 *.db-journal
 .neon
+
+# Playground output with a real photo in it; keep it out of the public repo.
+playground-results.html

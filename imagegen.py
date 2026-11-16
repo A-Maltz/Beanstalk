@@ -33,6 +33,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import statistics
 import time
 from io import BytesIO
@@ -373,20 +374,60 @@ def make_hero(photo_bytes: bytes, story: Story) -> bytes:
     return _draw(prompt, load_image(photo_bytes), aspect="3:4")
 
 
+LOOK_PROMPT = (
+    'Describe the child in this picture for an illustrator, in JSON: "hair_color", "hair_style" '
+    '(length, texture, parting), "skin_tone", "eye_color", "apparent_age" (years), "face" (shape and any '
+    "distinctive features such as freckles, glasses, eyebrows). Short phrases."
+)
+LOOK_FIELDS = ("hair_color", "hair_style", "skin_tone", "eye_color", "apparent_age", "face")
+
+
+def describe_child(image_bytes: bytes) -> dict:
+    """The hero's looks in words, once per book. Edits follow a spelled-out
+    difference ("black hair", not the stand-in's brown) far better than "use
+    image 2": tested Nov 16, the plain prompt left the stand-in's hair and face."""
+    if FAKE_IMAGES:
+        return {"hair_color": "dark brown", "hair_style": "short and wavy", "skin_tone": "light",
+                "eye_color": "brown", "apparent_age": "6", "face": "round face"}
+    response = _generate(DETECT_MODEL, [LOOK_PROMPT, load_image(image_bytes)],
+                         types.GenerateContentConfig(response_mime_type="application/json", temperature=0))
+    raw = json.loads(response.text or "{}")
+    if isinstance(raw, list):
+        raw = next((item for item in raw if isinstance(item, dict)), {})
+    return {k: str(raw.get(k, "")).strip() for k in LOOK_FIELDS if raw.get(k)}
+
+
+def looks_text(looks: dict) -> str:
+    age = re.sub(r"\s*(years?|yrs?)( old)?\s*$", "", looks.get("apparent_age", ""))
+    parts = [
+        f"{looks['hair_color']} hair" if looks.get("hair_color") else "",
+        looks.get("hair_style", ""),
+        f"{looks['skin_tone']} skin" if looks.get("skin_tone") else "",
+        f"{looks['eye_color']} eyes" if looks.get("eye_color") else "",
+        f"about {age} years old" if age else "",
+        looks.get("face", ""),
+    ]
+    return "; ".join(p for p in parts if p)
+
+
 def place_hero(scene: bytes, hero: bytes, photo: bytes, story: Story, page: StoryPage,
-               problems: list[str] | None = None) -> bytes:
-    """Swap the stand-in child in a pre-drawn scene for this book's child."""
+               problems: list[str] | None = None, looks: dict | None = None) -> bytes:
+    """Swap the stand-in child in a pre-drawn scene for this book's child.
+    Both the stand-in's looks and the new child's are spelled out, so the
+    edit knows exactly what has to change."""
     slot = template.slot(page.number)
     fix = ""
     if problems:
         fix = "The last attempt had these problems; avoid them: " + "; ".join(problems) + "\n"
+    must = f"The new child must have: {looks_text(looks)}. " if looks else ""
     prompt = (
-        "Image 1 is a finished page from a children's picture book. Replace the "
-        f"child hero in it (the child wearing {story.costume}) with the child "
-        "shown in image 2, the character reference. Image 3 is a real photo of "
+        "Image 1 is a finished page from a children's picture book. The child in it, wearing "
+        f"{story.costume}, is only a placeholder ({story.character('hero').description}). Replace that "
+        "child completely with the child in image 2, the character reference. Image 3 is a real photo of "
         "that same child: use it for the face.\n"
-        f"Keep the hero's exact position, size in the frame, pose, action and "
-        f"expression ({page.hero}), and keep the costume.\n"
+        f"{must}The placeholder's face, hair and features must not remain.\n"
+        f"Keep the pose, position, size in the frame, action and expression ({page.hero}), "
+        "and keep the costume.\n"
         "Change nothing else: every other character, the background, "
         "composition, camera, lighting and colors stay exactly as they are. "
         "The hero appears exactly once.\n"
@@ -448,9 +489,10 @@ def analyze(image_bytes: bytes, story: Story, page: StoryPage, hero_ref: bytes |
     count_line = (f'- "count": how many {page.count[0]} are visible (count each one separately).\n'
                   if page.count else "")
     hero_line = (
-        f'- "hero": a box around every child wearing {story.costume}. '
-        f'- "likeness": 1-5, how clearly that child is the same child as in the second image '
-        "(5 = unmistakably the same face, hair and skin tone; 1 = a different child). 0 if no such child.\n"
+        f'- "hero": a box around every child wearing {story.costume}.\n'
+        '- "match": compare that child with the child in the second image, judged strictly, each "same" or '
+        '"different": {"hair_color", "hair_style", "skin_tone", "apparent_age", "face_shape"}. '
+        "Ignore the change of art style. null if there is no such child.\n"
         if page.hero else
         '- "hero": a box around any child in the picture ([] if none).\n- "likeness": 0.\n'
     )
@@ -482,11 +524,15 @@ def analyze(image_bytes: bytes, story: Story, page: StoryPage, hero_ref: bytes |
         "focus": _boxes(raw.get("focus")),
         "hero": _boxes(raw.get("hero")),
         "lettering": _boxes(raw.get("lettering")),
-        "likeness": int(raw.get("likeness") or 0),
         "count": raw.get("count"),
         "defects": [str(d) for d in raw.get("defects") or []][:5],
         "seam": round(seam_score(image_bytes), 1),
     }
+    # Likeness from a feature-by-feature comparison: one 1-5 "how alike" score
+    # let a page through with the stand-in's hair and face still on it.
+    match = raw.get("match") if isinstance(raw.get("match"), dict) else {}
+    found["mismatch"] = [k for k in MATCH_FEATURES if str(match.get(k, "")).lower().startswith("diff")]
+    found["likeness"] = max(1, 5 - len(found["mismatch"])) if match else 0
     return _verdict(found, page, hero_ref is not None)
 
 
@@ -507,6 +553,11 @@ def seam_score(image_bytes: bytes) -> float:
     return max(middle) / max(statistics.median(change), 0.5)
 
 
+MATCH_FEATURES = ("hair_color", "hair_style", "skin_tone", "apparent_age", "face_shape")
+# Any of these differing fails the page; face shape alone shifts with the art style.
+MUST_MATCH = ("hair_color", "hair_style", "skin_tone", "apparent_age")
+
+
 def _verdict(found: dict, page: StoryPage, check_likeness: bool) -> dict:
     problems = []
     if found.get("seam", 0) > SEAM_LIMIT:
@@ -516,7 +567,10 @@ def _verdict(found: dict, page: StoryPage, check_likeness: bool) -> dict:
         n = len(found["hero"])
         if n != 1:
             problems.append("the hero is missing" if n == 0 else f"the hero appears {n} times")
-        if check_likeness and n and found["likeness"] < 3:
+        wrong = [k.replace("_", " ") for k in found.get("mismatch", []) if k in MUST_MATCH]
+        if check_likeness and n and wrong:
+            problems.append(f"the hero's {', '.join(wrong)} don't match the child in the reference")
+        elif check_likeness and n and found["likeness"] < 3:
             problems.append("the hero doesn't look enough like the child in the photo")
     if found["lettering"]:
         problems.append("there is lettering drawn in the picture")

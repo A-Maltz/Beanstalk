@@ -15,6 +15,7 @@ in them use the pre-drawn scene as it is: no call needed.
 """
 
 import asyncio
+import json
 import logging
 import os
 import time
@@ -114,6 +115,11 @@ class Job:
         self.pronoun = row.pronoun or "they"
         self.photo = row.photo
         self.hero = row.reference_data
+        # The hero's looks in words (imagegen.describe_child), kept on the book.
+        try:
+            self.looks = json.loads(row.outfit) if row.outfit else None
+        except ValueError:
+            self.looks = None
 
 
 def _label(job: Job, number: int, purpose: str, attempt: int = 1) -> None:
@@ -156,7 +162,7 @@ async def draw_page(job: Job, number: int, delay: float = 0, instruction: str | 
                     else:
                         _label(job, number, "page", attempt)
                         data = await asyncio.to_thread(imagegen.place_hero, scene_image, job.hero, job.photo,
-                                                       job.story, page, problems)
+                                                       job.story, page, problems, job.looks)
             except Exception as exc:
                 log.warning("book=%s p%s attempt %s draw failed: %s", job.book_id, number, attempt, exc)
                 problems = [f"the last attempt failed: {exc}"]
@@ -219,7 +225,12 @@ async def build(book_id: str) -> None:
         wallet.refund_book(user_id, book_id, "the hero couldn't be drawn")
         db.record("book_failed", user_id=user_id, book_id=book_id, detail=str(exc))
         return
-    await _db(_book, book_id, reference_mime="image/jpeg", reference_data=hero,
+    try:
+        looks = await asyncio.to_thread(imagegen.describe_child, hero)
+    except Exception as exc:  # Pages still draw without it, just less reliably.
+        log.warning("book=%s couldn't describe the hero: %s", book_id, exc)
+        looks = {}
+    await _db(_book, book_id, reference_mime="image/jpeg", reference_data=hero, outfit=json.dumps(looks),
               reference_status="done", stage="pages")
     log.info("book=%s hero drawn in %.1fs", book_id, time.perf_counter() - started)
 
