@@ -46,7 +46,8 @@ from stories import STYLE, Story, StoryPage
 
 # Flash Lite is the cheapest image model; GEMINI_IMAGE_MODEL switches it.
 MODEL = os.environ.get("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-lite-image")
-DETECT_MODEL = os.environ.get("GEMINI_DETECT_MODEL", "gemini-3.8-flash")
+# Flash-Lite: about a fifth the price of 3.8 Flash for the picture checks.
+DETECT_MODEL = os.environ.get("GEMINI_DETECT_MODEL", "gemini-3.1-flash-lite")
 
 # Longest side of images sent to the model.
 MAX_INPUT_SIDE = 1536

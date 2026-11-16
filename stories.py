@@ -19,9 +19,11 @@ from dataclasses import dataclass, field
 
 # The house style: every scene and every hero is drawn in exactly this
 # style, so pre-drawn scenes and per-book edits match.
+# The course's style line, word for word, then a few words that hold the
+# palette and backgrounds steady. Same text in every call.
 STYLE = (
-    "Modern 3D animated feature film style: rounded, appealing forms, soft "
-    "global illumination, gentle rim light, rich but soft colors, detailed "
+    "Modern 3D animated feature: rounded forms, large expressive eyes, soft "
+    "rim light. Soft global illumination, rich but soft colors, detailed "
     "painterly backgrounds."
 )
 
