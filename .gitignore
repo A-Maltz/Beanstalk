@@ -9,3 +9,4 @@ beanstalk.db
 
 # Playground output with a real photo in it; keep it out of the public repo.
 playground-results.html
+scene-pack/

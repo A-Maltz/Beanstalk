@@ -225,8 +225,8 @@ Image 1 shows the hero (stand-in).
 Image 2 shows Mother.
 Image 3 shows Milky-White.
 Light and palette: Soft grey morning light, muted greens and browns.
-Composition: Keep the bottom third of the picture simple and uncluttered (plain ground, floor or grass), with no faces there. Make sure these are clearly visible: the hero's face, Mother's face, the cow.
-Fill the entire wide 4:3 landscape frame edge to edge with the scene: no borders, frames, white or gray margins, letterboxing or split panels.
+Composition: Keep the characters' faces out of the bottom third; let it be a calm, softly detailed part of the same scene (ground, floor or grass) that continues naturally into the rest. Make sure these are clearly visible: the hero's face, Mother's face, the cow.
+Fill the entire wide 4:3 landscape frame edge to edge with one continuous scene: no borders, frames, white or gray margins, letterboxing or split panels, and no flat empty band of color or separate strip at the top or bottom (the words are placed later, over calm parts of the scene itself).
 Use natural, true-to-life body proportions for their age, with a normal-sized head in proportion to the body.
 Do not draw any text, letters, words, numbers, captions, signs, logos, speech bubbles or watermarks anywhere in the image.
 ```
@@ -249,7 +249,7 @@ Image 1 shows the hero (stand-in).
 Image 2 shows the old man.
 Light and palette: Bright sun, sparkle on the beans.
 Composition: Fill the whole frame with the scene; the story text goes on a separate panel. Make sure these are clearly visible: the five beans, the old man's hand.
-Fill the entire wide 16:9 panoramic frame edge to edge with the scene: no borders, frames, white or gray margins, letterboxing or split panels.
+Fill the entire wide 16:9 panoramic frame edge to edge with one continuous scene: no borders, frames, white or gray margins, letterboxing or split panels, and no flat empty band of color or separate strip at the top or bottom (the words are placed later, over calm parts of the scene itself).
 Use natural, true-to-life body proportions for their age, with a normal-sized head in proportion to the body.
 Do not draw any text, letters, words, numbers, captions, signs, logos, speech bubbles or watermarks anywhere in the image.
 ```
@@ -271,8 +271,8 @@ Other characters (draw each exactly as in their image, once):
 Image 1 shows the hero (stand-in).
 Image 2 shows Mother.
 Light and palette: Dusk: deep blue-violet sky, warm orange window glow.
-Composition: Keep the bottom third of the picture simple and uncluttered (plain ground, floor or grass), with no faces there. Make sure these are clearly visible: the beans in the air, Mother at the window.
-Fill the entire wide 4:3 landscape frame edge to edge with the scene: no borders, frames, white or gray margins, letterboxing or split panels.
+Composition: Keep the characters' faces out of the bottom third; let it be a calm, softly detailed part of the same scene (ground, floor or grass) that continues naturally into the rest. Make sure these are clearly visible: the beans in the air, Mother at the window.
+Fill the entire wide 4:3 landscape frame edge to edge with one continuous scene: no borders, frames, white or gray margins, letterboxing or split panels, and no flat empty band of color or separate strip at the top or bottom (the words are placed later, over calm parts of the scene itself).
 Use natural, true-to-life body proportions for their age, with a normal-sized head in proportion to the body.
 Do not draw any text, letters, words, numbers, captions, signs, logos, speech bubbles or watermarks anywhere in the image.
 ```
@@ -291,8 +291,8 @@ Scene: A cozy village cottage at the edge of a forest, flowers by the door. The 
 The hero (the child in image 1, wearing a bright red hooded cape over a simple cream dress-tunic, brown boots): twirling happily in the red cape. The hero appears exactly once.
 Image 1 shows the hero (stand-in).
 Light and palette: Bright spring morning.
-Composition: Keep the bottom third of the picture simple and uncluttered (plain ground, floor or grass), with no faces there. Make sure these are clearly visible: the hero's face, the red cape.
-Fill the entire wide 4:3 landscape frame edge to edge with the scene: no borders, frames, white or gray margins, letterboxing or split panels.
+Composition: Keep the characters' faces out of the bottom third; let it be a calm, softly detailed part of the same scene (ground, floor or grass) that continues naturally into the rest. Make sure these are clearly visible: the hero's face, the red cape.
+Fill the entire wide 4:3 landscape frame edge to edge with one continuous scene: no borders, frames, white or gray margins, letterboxing or split panels, and no flat empty band of color or separate strip at the top or bottom (the words are placed later, over calm parts of the scene itself).
 Use natural, true-to-life body proportions for their age, with a normal-sized head in proportion to the body.
 Do not draw any text, letters, words, numbers, captions, signs, logos, speech bubbles or watermarks anywhere in the image.
 ```
@@ -307,12 +307,13 @@ Do not draw any text, letters, words, numbers, captions, signs, logos, speech bu
 - **Check:** Your child exactly once, in the stand-in's place and pose, and **nothing else changed**.
 
 ```text
-Image 1 is a finished page from a children's picture book. Replace the child hero in it (the child wearing a rust-red linen tunic, brown trousers, a rope belt and worn leather boots) with the child shown in image 2, the character reference. Image 3 is a real photo of that same child: use it for the face.
-Keep the hero's exact position, size in the frame, pose, action and expression (standing beside Mother, looking up at her, a little worried), and keep the costume.
+Image 1 is a finished page from a children's picture book. The child in it, wearing a rust-red linen tunic, brown trousers, a rope belt and worn leather boots, is only a placeholder (a friendly 7-year-old child with short tousled brown hair, wearing a rust-red linen tunic, brown trousers, a rope belt and worn leather boots). Replace that child completely with the child in image 2, the character reference. Image 3 is a real photo of that same child: use it for the face.
+The placeholder's face, hair and features must not remain.
+Keep the pose, position, size in the frame, action and expression (standing beside Mother, looking up at her, a little worried), and keep the costume.
 Change nothing else: every other character, the background, composition, camera, lighting and colors stay exactly as they are. The hero appears exactly once.
 Keep the child's real facial identity so family would instantly recognize them: the same face shape and jawline, eye shape, spacing and color, eyebrow shape, nose shape and width, lip shape, ears, hairline, exact hairstyle and hair color, skin tone, and any glasses, freckles or moles. Stylize the rendering, not the features: do not swap in a generic cartoon face, and do not beautify, slim, or change their age. Use natural, true-to-life body proportions for their age, with a normal-sized head in proportion to the body.
 Art style: Modern 3D animated feature: rounded forms, large expressive eyes, soft rim light. Soft global illumination, rich but soft colors, detailed painterly backgrounds.
-Fill the entire wide 4:3 landscape frame edge to edge with the scene: no borders, frames, white or gray margins, letterboxing or split panels.
+Fill the entire wide 4:3 landscape frame edge to edge with one continuous scene: no borders, frames, white or gray margins, letterboxing or split panels, and no flat empty band of color or separate strip at the top or bottom (the words are placed later, over calm parts of the scene itself).
 Do not draw any text, letters, words, numbers, captions, signs, logos, speech bubbles or watermarks anywhere in the image.
 ```
 
@@ -324,13 +325,14 @@ Do not draw any text, letters, words, numbers, captions, signs, logos, speech bu
 - **Check:** When a check fails, its problems are added to the prompt (the "last attempt had these problems" line).
 
 ```text
-Image 1 is a finished page from a children's picture book. Replace the child hero in it (the child wearing a rust-red linen tunic, brown trousers, a rope belt and worn leather boots) with the child shown in image 2, the character reference. Image 3 is a real photo of that same child: use it for the face.
-Keep the hero's exact position, size in the frame, pose, action and expression (leaning in, eyes wide at the beans), and keep the costume.
+Image 1 is a finished page from a children's picture book. The child in it, wearing a rust-red linen tunic, brown trousers, a rope belt and worn leather boots, is only a placeholder (a friendly 7-year-old child with short tousled brown hair, wearing a rust-red linen tunic, brown trousers, a rope belt and worn leather boots). Replace that child completely with the child in image 2, the character reference. Image 3 is a real photo of that same child: use it for the face.
+The placeholder's face, hair and features must not remain.
+Keep the pose, position, size in the frame, action and expression (leaning in, eyes wide at the beans), and keep the costume.
 Change nothing else: every other character, the background, composition, camera, lighting and colors stay exactly as they are. The hero appears exactly once.
 Keep the child's real facial identity so family would instantly recognize them: the same face shape and jawline, eye shape, spacing and color, eyebrow shape, nose shape and width, lip shape, ears, hairline, exact hairstyle and hair color, skin tone, and any glasses, freckles or moles. Stylize the rendering, not the features: do not swap in a generic cartoon face, and do not beautify, slim, or change their age. Use natural, true-to-life body proportions for their age, with a normal-sized head in proportion to the body.
 Art style: Modern 3D animated feature: rounded forms, large expressive eyes, soft rim light. Soft global illumination, rich but soft colors, detailed painterly backgrounds.
 The last attempt had these problems; avoid them: it shows 4 beans, the story says 5
-Fill the entire wide 16:9 panoramic frame edge to edge with the scene: no borders, frames, white or gray margins, letterboxing or split panels.
+Fill the entire wide 16:9 panoramic frame edge to edge with one continuous scene: no borders, frames, white or gray margins, letterboxing or split panels, and no flat empty band of color or separate strip at the top or bottom (the words are placed later, over calm parts of the scene itself).
 Do not draw any text, letters, words, numbers, captions, signs, logos, speech bubbles or watermarks anywhere in the image.
 ```
 
@@ -351,7 +353,8 @@ You are checking an illustration for a children's picture book. Return JSON:
 - "focus": for each of these, a box around it if it is visible:
   - the five beans
   - the old man's hand
-- "hero": a box around every child wearing a rust-red linen tunic, brown trousers, a rope belt and worn leather boots. - "likeness": 1-5, how clearly that child is the same child as in the second image (5 = unmistakably the same face, hair and skin tone; 1 = a different child). 0 if no such child.
+- "hero": a box around every child wearing a rust-red linen tunic, brown trousers, a rope belt and worn leather boots.
+- "match": compare that child with the child in the second image, judged strictly, each "same" or "different": {"hair_color", "hair_style", "skin_tone", "apparent_age", "face_shape"}. Ignore the change of art style. null if there is no such child.
 - "lettering": any written letters, words, numbers or signs drawn in the picture.
 - "count": how many beans are visible (count each one separately).
 - "defects": short descriptions of clearly visible mistakes only: extra or missing limbs or fingers, a malformed or melted face, the same character drawn twice, a character cut in half. [] if none.

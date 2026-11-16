@@ -84,8 +84,10 @@ NO_TEXT = (
 
 def _fill(aspect: str) -> str:
     shape = {"4:3": "wide 4:3 landscape", "3:4": "tall 3:4 portrait", "16:9": "wide 16:9 panoramic"}[aspect]
-    return (f"Fill the entire {shape} frame edge to edge with the scene: no "
-            "borders, frames, white or gray margins, letterboxing or split panels.")
+    return (f"Fill the entire {shape} frame edge to edge with one continuous scene: no "
+            "borders, frames, white or gray margins, letterboxing or split panels, and no flat "
+            "empty band of color or separate strip at the top or bottom (the words are placed "
+            "later, over calm parts of the scene itself).")
 
 
 RETRYABLE_CODES = {429, 500, 503, 504}

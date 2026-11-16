@@ -40,10 +40,15 @@ ZONES = {"top": (0.0, 0.36), "middle": (0.32, 0.68), "bottom": (0.64, 1.0)}
 
 # What the image model is told to leave quiet, per preferred zone, so that a
 # clear spot usually exists. layout.place() still checks the real picture.
+# "Simple and uncluttered" alone made the model paint a flat strip of color
+# (7 of the first 40 scenes), so each asks for a calm part of the same scene.
 QUIET = {
-    "top": "Keep the top third of the picture simple and uncluttered (open sky, a plain wall or soft foliage), with no faces there.",
-    "bottom": "Keep the bottom third of the picture simple and uncluttered (plain ground, floor or grass), with no faces there.",
-    "middle": "Keep the characters toward the left and right edges, leaving a calm, uncluttered middle band with no faces in it.",
+    "top": "Keep the characters' faces out of the top third; let it be a calm, softly detailed part of "
+           "the same scene (sky, foliage or wall) that continues naturally into the rest.",
+    "bottom": "Keep the characters' faces out of the bottom third; let it be a calm, softly detailed part "
+              "of the same scene (ground, floor or grass) that continues naturally into the rest.",
+    "middle": "Keep the characters toward the left and right edges, so the middle of the scene is calm "
+              "and has no faces in it.",
 }
 
 
