@@ -22,8 +22,11 @@ from starlette.middleware.sessions import SessionMiddleware
 
 import db
 import imagegen
+import book
+import checks
 import pipeline
 import pricing
+import printing
 import template
 import ui
 import wallet
@@ -57,6 +60,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(lifespan=lifespan)
 app.mount("/static", StaticFiles(directory="static"), name="static")
 app.include_router(wallet.router)
+app.include_router(printing.router)
 templates = ui.templates
 
 # ---------- Sign in with Google ----------
@@ -76,7 +80,7 @@ PUBLIC_URL = ui.public_url()
 DEV_LOGIN = os.environ.get("DEV_LOGIN") == "1"
 SESSION_SECRET = os.environ.get("SESSION_SECRET") or secrets.token_hex(32)
 SESSION_DAYS = 30
-OPEN_PATHS = ("/login", "/auth/", "/static/", "/healthz", "/privacy")
+OPEN_PATHS = ("/login", "/auth/", "/static/", "/healthz", "/privacy", "/print-files/")
 
 if not os.environ.get("SESSION_SECRET"):
     log.warning("SESSION_SECRET is not set: everyone is signed out whenever the server restarts.")
@@ -300,6 +304,16 @@ def index(request: Request):
     return templates.TemplateResponse(request, "index.html", _form_context(request))
 
 
+@app.post("/about/check")
+async def about_check(request: Request):
+    """The form asks this before uploading, so a rejected name doesn't cost
+    the person their chosen photo."""
+    form = await request.form()
+    about = {key: str(form.get(key, "")).strip()[:limit] for key, limit in ABOUT_LIMITS.items()}
+    problem = await asyncio.to_thread(checks.check_about, about)
+    return JSONResponse({"ok": problem is None, "message": problem or ""})
+
+
 @app.post("/generate")
 async def generate(request: Request, photo: UploadFile, name: str = Form(...)):
     uid = ui.user_id(request)
@@ -311,11 +325,14 @@ async def generate(request: Request, photo: UploadFile, name: str = Form(...)):
     about = {key: str(form.get(key, "")).strip()[:limit] for key, limit in ABOUT_LIMITS.items()}
 
     def again(message: str, code: int = 400):
-        return templates.TemplateResponse(request, "index.html", _form_context(request, error=message),
+        filled = {**about, "story": story, "pronoun": pronoun}
+        return templates.TemplateResponse(request, "index.html", _form_context(request, error=message, form=filled),
                                           status_code=code)
 
-    if not about["name"]:
-        return again("Please tell us the child's name.")
+    problem = await asyncio.to_thread(checks.check_about, about)
+    if problem:
+        db.record("about_rejected", user_id=uid, detail=problem[:200])
+        return again(problem)
     if _books_today(uid) >= BOOKS_PER_DAY:
         return again(f"You've made {BOOKS_PER_DAY} books today. Come back tomorrow for more.", 429)
     if len(pipeline.scenes(story)) < 20:
@@ -483,6 +500,7 @@ def show_book(request: Request, book_id: str):
             "has_pdf": row.pdf is not None,
             "pdf_mb": round(len(row.pdf) / 1e6, 1) if row.pdf else 0,
             "edit_max": EDIT_MAX,
+            "copyright": book.copyright_lines(STORIES[row.story], row.about, row.created_at),
             "refunded": wallet.book_refunded(s, book_id),
             "msg": request.query_params.get("msg", ""),
         })
@@ -577,6 +595,11 @@ def delete_book(request: Request, book_id: str):
         row = _owned(s, book_id, uid)
         if row.status == "generating":
             raise HTTPException(409, "Wait for the book to finish drawing, then delete it.")
+        orders = s.scalars(select(db.PrintOrder).where(db.PrintOrder.book_id == book_id)).all()
+        if any(o.status in ("placing", "placed") for o in orders):
+            raise HTTPException(409, "This book has a printed copy on order. Cancel that order first.")
+        for order in orders:
+            s.delete(order)
         s.delete(row)
         s.commit()
     log.info("book=%s deleted by user=%s", book_id, uid)
@@ -585,7 +608,7 @@ def delete_book(request: Request, book_id: str):
 
 
 @app.get("/book/{book_id}/pdf")
-def download_pdf(request: Request, book_id: str):
+def download_pdf(request: Request, book_id: str, inline: int = 0):
     """The PDF is built once when the book finishes and stored with it, so
     this is just a read: instant, on any later visit."""
     uid = ui.user_id(request)
@@ -597,4 +620,4 @@ def download_pdf(request: Request, book_id: str):
     db.record("download", user_id=uid, book_id=book_id)
     filename = f"{title.replace(' ', '')}-{name}.pdf".encode("ascii", "ignore").decode().replace('"', "")
     return Response(pdf, media_type="application/pdf",
-                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+                    headers={"Content-Disposition": f'{"inline" if inline else "attachment"}; filename="{filename}"'})

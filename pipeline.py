@@ -248,7 +248,7 @@ async def bind(book_id: str) -> None:
         pages = sorted(row.pages, key=lambda p: p.number)
         complete = len(pages) == 20 and all(p.data for p in pages)
         if complete:
-            args = (STORIES[row.story], [(p.data, p.layout) for p in pages], row.about, row.reference_data)
+            args = (STORIES[row.story], [(p.data, p.layout) for p in pages], row.about, row.reference_data, row.created_at)
     pdf = await asyncio.to_thread(book.build_pdf, *args) if complete else None
     await _db(_book, book_id, pdf=pdf, stage="done", status="ready", finished_at=db.now())
     if pdf:

@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% block title %}Printed copy of {{ title }}{% endblock %}
+{% block content %}
+<main class="page page-narrow">
+    <div class="page-head">
+        <p class="small" style="margin:0"><a href="/book/{{ book_id }}/print">← Back to the book's print page</a></p>
+        <h1>Printed copy</h1>
+        <p><strong>{{ title }}</strong> · approved for print {{ order.approved_at.strftime("%b") }} {{ order.approved_at.day }}, {{ order.approved_at.strftime("%H:%M") }}</p>
+    </div>
+
+    {% if offline %}<div class="alert alert-warn">Test setup: no Lulu sandbox account is connected, so prices are estimates and nothing is sent to Lulu.</div>{% endif %}
+    {% if error %}<div class="alert alert-error" role="alert">{{ error }}</div>{% endif %}
+    {% if msg == "placed" %}<div class="alert alert-ok">Ordered. {{ order.price_cents | dollars }} was taken from your balance and the book is with the printer (Lulu sandbox: test orders are never printed or shipped).</div>{% endif %}
+    {% if msg == "canceled" %}<div class="alert alert-ok">Canceled. {{ order.price_cents | dollars }} is back on your balance.</div>{% endif %}
+
+    {% if order.status in ("approved", "quoted") %}
+    <ol class="steps">
+        <li class="is-done">Check every page</li>
+        <li class="{% if order.status == 'approved' %}is-active{% else %}is-done{% endif %}">Address &amp; shipping</li>
+        <li class="{% if order.status == 'quoted' %}is-active{% endif %}">Confirm &amp; order</li>
+    </ol>
+    {% endif %}
+
+    {% if order.status == "approved" %}
+    <form class="card" action="/print/{{ order.id }}/address" method="post">
+        <h2 style="margin-top:0">2. Where should it go?</h2>
+        {% for key, (label, limit, required) in fields.items() %}
+        <label class="field">
+            <span class="field-label">{{ label }}</span>
+            <input class="text-input" type="{{ 'tel' if key == 'phone_number' else 'text' }}" name="{{ key }}" maxlength="{{ limit }}"
+                   value="{{ address.get(key, '') }}" {% if required %}required{% endif %}
+                   autocomplete="{{ {'name': 'name', 'street1': 'address-line1', 'street2': 'address-line2', 'city': 'address-level2', 'state_code': 'address-level1', 'postcode': 'postal-code', 'country_code': 'country', 'phone_number': 'tel'}[key] }}">
+        </label>
+        {% endfor %}
+        <fieldset class="field" style="border:0;padding:0;margin:0 0 1rem">
+            <legend class="field-label">Shipping speed</legend>
+            {% for level, text in levels.items() %}
+            <label class="radio-line"><input type="radio" name="level" value="{{ level }}" {% if level == order.shipping_level %}checked{% endif %}> {{ text }}</label>
+            {% endfor %}
+        </fieldset>
+        <button class="btn btn-primary btn-big" type="submit">See the total</button>
+        <p class="small muted">Nothing is ordered yet. The next page shows the exact price.</p>
+    </form>
+
+    {% elif order.status == "quoted" %}
+    <div class="card">
+        <h2 style="margin-top:0">3. Confirm the order</h2>
+        <p style="margin:0 0 0.75rem">Ships to <strong>{{ order.address.name }}</strong>, {{ order.address.street1 }}{% if order.address.street2 %}, {{ order.address.street2 }}{% endif %}, {{ order.address.city }}{% if order.address.state_code %}, {{ order.address.state_code }}{% endif %} {{ order.address.postcode }}, {{ order.address.country_code }} · {{ levels[order.shipping_level] }}</p>
+        {% for w in quote.warnings %}<div class="alert alert-warn">The printer flagged the address: {{ w.message or w }}</div>{% endfor %}
+        <table class="receipt">
+            <tr><td>Printed book ({{ order.page_count }}-page color paperback, 11 × 8.5 in)</td><td class="num">{{ book_price | dollars }}</td></tr>
+            <tr><td>Shipping (Lulu's rate)</td><td class="num">{{ shipping_cents | dollars }}</td></tr>
+            <tr><td>Tax</td><td class="num">{{ tax_cents | dollars }}</td></tr>
+            <tr class="total"><td>Total</td><td class="num">{{ order.price_cents | dollars }}</td></tr>
+        </table>
+        <p class="small muted">Your balance: {{ balance | dollars }}.</p>
+        <div class="book-actions">
+            {% if short > 0 %}
+            <form action="/wallet/fund" method="post">
+                <input type="hidden" name="amount" value="{{ ((short + 99) // 100) * 100 }}">
+                <input type="hidden" name="next" value="/print/{{ order.id }}">
+                <button class="btn btn-primary btn-big" type="submit">Add {{ (((short + 99) // 100) * 100) | dollars }} to order</button>
+            </form>
+            {% else %}
+            <form action="/print/{{ order.id }}/place" method="post" id="place-form">
+                <button class="btn btn-primary btn-big" type="submit" id="place">Order it for {{ order.price_cents | dollars }}</button>
+            </form>
+            {% endif %}
+            <form action="/print/{{ order.id }}/edit" method="post"><button class="btn btn-ghost" type="submit">Change address</button></form>
+        </div>
+    </div>
+
+    {% elif order.status == "placing" %}
+    <div class="alert alert-warn">Placing the order… refresh in a moment.</div>
+
+    {% else %}
+    <div class="card">
+        <div class="stat-row" style="margin:0">
+            <div class="stat"><div class="stat-label">Status</div><div class="stat-value" style="font-size:1.1rem">
+                {% if order.status == "placed" %}{{ status_text or "Sent to the printer" }}
+                {% elif order.status == "failed" %}The printer refused this order
+                {% else %}Canceled{% endif %}</div></div>
+            <div class="stat"><div class="stat-label">Paid</div><div class="stat-value" style="font-size:1.1rem">{{ order.price_cents | dollars }}{% if order.status != "placed" %} <span class="small muted">(refunded)</span>{% endif %}</div></div>
+            <div class="stat"><div class="stat-label">Lulu job</div><div class="stat-value" style="font-size:1.1rem">{{ order.lulu_id or "—" }}</div></div>
+        </div>
+        {% if order.lulu_message %}<p class="small muted">Printer's note: {{ order.lulu_message }}</p>{% endif %}
+        {% if order.error %}<div class="alert alert-error">{{ order.error }} The charge is back on your balance.</div>{% endif %}
+        {% for url in order.tracking or [] %}<p><a href="{{ url }}" target="_blank" rel="noopener">Track the parcel</a></p>{% endfor %}
+        <p class="small">Ships to {{ order.address.name }}, {{ order.address.city }}{% if order.address.state_code %}, {{ order.address.state_code }}{% endif %} · {{ levels[order.shipping_level] }}</p>
+        {% if order.interior %}<p class="small">Files sent to the printer: <a href="/print/{{ order.id }}/interior.pdf" target="_blank">interior ({{ order.page_count }} pages)</a> · <a href="/print/{{ order.id }}/cover.pdf" target="_blank">wraparound cover</a></p>{% endif %}
+        {% if cancelable %}
+        <form action="/print/{{ order.id }}/cancel" method="post" onsubmit="return confirm('Cancel this printed copy? {{ order.price_cents | dollars }} goes back on your balance.');">
+            <button class="btn btn-ghost btn-danger" type="submit">Cancel order</button>
+        </form>
+        {% endif %}
+    </div>
+    {% endif %}
+</main>
+
+<div class="busy" id="sending" hidden>
+    <div class="spinner" aria-hidden="true"></div>
+    <p>Making the print files and sending them to the printer…</p>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+    const placeForm = document.getElementById("place-form");
+    if (placeForm) placeForm.addEventListener("submit", () => {
+        document.getElementById("place").disabled = true;
+        document.getElementById("sending").hidden = false;
+    });
+    window.addEventListener("pageshow", () => { const s = document.getElementById("sending"); if (s) s.hidden = true; });
+</script>
+{% endblock %}

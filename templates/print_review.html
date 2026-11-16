@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Print {{ title }}{% endblock %}
+{% block content %}
+<main class="page" style="max-width:1100px">
+    <div class="page-head">
+        <p class="small" style="margin:0"><a href="/book/{{ book_id }}">← Back to the book</a></p>
+        <h1>Order a printed copy</h1>
+        <p>A bound 11 × 8.5 in color paperback of <strong>{{ title }}</strong>, printed and mailed by Lulu.
+           {{ book_price | dollars }} for the book, plus shipping and tax at cost (you'll see the exact total before anything is ordered).</p>
+    </div>
+
+    {% if offline %}<div class="alert alert-warn">Test setup: no Lulu sandbox account is connected to this server, so prices are estimates and nothing is sent to Lulu.</div>{% endif %}
+
+    <ol class="steps">
+        <li class="is-active">Check every page</li>
+        <li>Address &amp; shipping</li>
+        <li>Confirm &amp; order</li>
+    </ol>
+
+    <div class="card">
+        <h2 style="margin-top:0">1. Check every page before it's printed</h2>
+        <p class="muted small">This is exactly what gets printed: the cover, the copyright page, all 20 story pages and the About Me back cover. Nothing is sent to the printer until you approve it and confirm the order.</p>
+        <iframe class="pdf-frame" src="/book/{{ book_id }}/pdf?inline=1#view=FitH" title="The book PDF"></iframe>
+        <p class="small"><a href="/book/{{ book_id }}/pdf?inline=1" target="_blank" rel="noopener">Open the PDF in a new tab</a> if it doesn't show here (phones often can't show it inline).</p>
+
+        {% if msg == "approve" %}<div class="alert alert-error">Please tick the box to approve the book first.</div>{% endif %}
+        <form action="/book/{{ book_id }}/print/approve" method="post">
+            <label class="approve">
+                <input type="checkbox" name="approve" value="yes" required>
+                <span>I've looked through every page. The name, the pictures and the About Me details are right, and I approve this book for printing.</span>
+            </label>
+            <button class="btn btn-primary btn-big" type="submit">Approve and continue</button>
+        </form>
+    </div>
+
+    {% if orders %}
+    <div class="section-title"><h2>Orders for this book</h2></div>
+    <div class="card table-wrap">
+        <table>
+            <thead><tr><th>Started</th><th>Status</th><th class="num">Total</th><th></th></tr></thead>
+            <tbody>
+            {% for o in orders %}
+            <tr>
+                <td>{{ o.when.strftime("%b") }} {{ o.when.day }}, {{ o.when.strftime("%H:%M") }}</td>
+                <td>{{ {"approved": "Approved, no address yet", "quoted": "Priced, not ordered", "placing": "Placing…", "placed": "Ordered", "failed": "Printer refused (refunded)", "canceled": "Canceled (refunded)"}[o.status] }}{% if o.status == "placed" and o.lulu %}<br><span class="small muted">{{ o.lulu }}</span>{% endif %}</td>
+                <td class="num">{% if o.price %}{{ o.price | dollars }}{% endif %}</td>
+                <td><a class="btn btn-ghost btn-small" href="/print/{{ o.id }}">Open</a></td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+</main>
+{% endblock %}

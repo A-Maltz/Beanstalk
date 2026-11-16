@@ -115,7 +115,9 @@ def _usage(response) -> tuple[int, int]:
     meta = getattr(response, "usage_metadata", None)
     if meta is None:
         return 0, 0
-    return (meta.prompt_token_count or 0), (meta.candidates_token_count or 0)
+    # Thinking tokens are billed as output too, but aren't in candidates_token_count.
+    thoughts = getattr(meta, "thoughts_token_count", 0) or 0
+    return (meta.prompt_token_count or 0), (meta.candidates_token_count or 0) + thoughts
 
 
 def _get_client() -> genai.Client:

@@ -200,6 +200,8 @@ class Transaction(Base):
     # book         $0.99 charged for a generated book
     # book_refund  that $0.99 credited back (book failed, or refund asked for)
     # refund       money sent back to the card through Stripe
+    # print        a printed copy ordered (book + shipping + tax)
+    # print_refund that charge credited back (Lulu refused it, or canceled)
     kind: Mapped[str] = mapped_column(String(16))
     amount_cents: Mapped[int] = mapped_column(Integer)
     # pending -> completed | failed. Refunds: requested -> completed | failed.
@@ -224,6 +226,42 @@ def balance_cents(s: Session, user_id: int) -> int:
             Transaction.user_id == user_id, Transaction.status.in_(COUNTED)
         )
     ) or 0
+
+
+class PrintOrder(Base):
+    """A printed copy of a book, ordered through Lulu's print API (sandbox).
+
+    approved   the person paged through the PDF and approved it for print
+    quoted     address entered, Lulu priced printing + shipping
+    placed     paid from the balance, print files made, Lulu job created
+    failed     Lulu refused the job (the charge is refunded)
+    canceled   canceled before production (the charge is refunded)
+    """
+
+    __tablename__ = "print_orders"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    book_id: Mapped[str] = mapped_column(ForeignKey("books.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    placed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="approved")
+    address: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    shipping_level: Mapped[str] = mapped_column(String(16), default="MAIL")
+    # Lulu's cost calculation, and what we charge (book + shipping + tax).
+    quote: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    price_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    page_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Lulu downloads the print files from us by this unguessable token.
+    token: Mapped[str] = mapped_column(String(64), unique=True)
+    interior: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    cover: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    lulu_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    lulu_status: Mapped[str] = mapped_column(String(32), default="")
+    lulu_message: Mapped[str] = mapped_column(Text, default="")
+    tracking: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    error: Mapped[str] = mapped_column(Text, default="")
 
 
 class ApiCall(Base):

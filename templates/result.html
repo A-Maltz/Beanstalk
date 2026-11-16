@@ -13,11 +13,12 @@
     <div class="page-head" style="display:flex;justify-content:space-between;align-items:flex-end;gap:1rem;flex-wrap:wrap">
         <div>
             <h1>{{ story.title }}, starring {{ about.name }}</h1>
-            <p style="margin:0">20 pages, plus a cover and an About Me page.</p>
+            <p style="margin:0">A cover, a copyright page, 20 story pages and an About Me back cover.</p>
         </div>
         <div class="book-actions">
             {% if has_pdf %}
             <a class="btn btn-primary btn-big" href="/book/{{ book_id }}/pdf" download>Download PDF <span class="small" style="font-weight:400">({{ pdf_mb }} MB)</span></a>
+            <a class="btn btn-ghost btn-big" href="/book/{{ book_id }}/print">Order a printed copy</a>
             {% else %}
             <button class="btn btn-primary btn-big" disabled>PDF not ready</button>
             {% endif %}
@@ -37,8 +38,14 @@
                 </div>
                 <img src="{{ portrait }}" alt="{{ about.name }} as the hero">
             </section>
+            <section class="sheet copyright-sheet" data-label="Copyright" data-index="1" hidden>
+                <div>
+                    <p class="copyright-title">{{ story.title }}, starring {{ about.name }}</p>
+                    {% for line in copyright %}<p>{{ line }}</p>{% endfor %}
+                </div>
+            </section>
             {% for p in pages %}
-            <section class="sheet" data-label="Page {{ p.number }}" data-index="{{ loop.index }}" data-page="{{ p.number }}" hidden>
+            <section class="sheet" data-label="Page {{ p.number }}" data-index="{{ loop.index + 1 }}" data-page="{{ p.number }}" hidden>
                 {% if p.image and p.plan %}
                 {% set a = p.plan.art %}
                 <img class="art{% if p.plan.mode == 'band' and a[2] < 1 %} contain{% endif %}" src="{{ p.image }}" alt="Page {{ p.number }}"
@@ -51,7 +58,7 @@
                 {% endif %}
             </section>
             {% endfor %}
-            <section class="sheet about-sheet" data-label="About Me" data-index="{{ pages | length + 1 }}" hidden>
+            <section class="sheet about-sheet" data-label="About Me" data-index="{{ pages | length + 2 }}" hidden>
                 <img src="{{ portrait }}" alt="{{ about.name }}">
                 <div>
                     <p class="about-kicker">About Me</p>
@@ -71,17 +78,18 @@
 
         <div class="strip" id="strip" aria-label="All pages">
             <button type="button" data-go="0"><span class="strip-label">Cover</span></button>
+            <button type="button" data-go="1"><span class="strip-label">©</span></button>
             {% for p in pages %}
-            <button type="button" data-go="{{ loop.index }}" title="Page {{ p.number }}{% if p.error %}: didn't draw{% endif %}" {% if p.error and not p.image %}style="border-color:var(--red)"{% endif %}>
+            <button type="button" data-go="{{ loop.index + 1 }}" title="Page {{ p.number }}{% if p.error %}: didn't draw{% endif %}" {% if p.error and not p.image %}style="border-color:var(--red)"{% endif %}>
                 {% if p.thumb %}<img src="{{ p.thumb }}" alt="" loading="lazy">{% else %}<span class="strip-label">!</span>{% endif %}
                 <span>{{ p.number }}</span>
             </button>
             {% endfor %}
-            <button type="button" data-go="{{ pages | length + 1 }}"><span class="strip-label">About</span></button>
+            <button type="button" data-go="{{ pages | length + 2 }}"><span class="strip-label">About</span></button>
         </div>
 
         {% for p in pages %}
-        <section class="card tools" data-tools="{{ loop.index }}" hidden>
+        <section class="card tools" data-tools="{{ loop.index + 1 }}" hidden>
             <div class="tools-head">
                 <h3>Page {{ p.number }}</h3>
                 {% if not p.hero %}
@@ -184,7 +192,7 @@
     });
 
     const match = location.hash.match(/^#page-(\d+)$/);
-    show(match ? Number(match[1]) : 0);
+    show(match ? Number(match[1]) + 1 : 0);
 
     const sending = document.getElementById("sending");
     document.querySelectorAll(".tools form").forEach((f) => f.addEventListener("submit", () => { sending.hidden = false; }));

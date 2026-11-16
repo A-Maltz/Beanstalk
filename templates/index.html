@@ -41,7 +41,7 @@
                 <div class="choices">
                     {% for s in stories %}
                     <label class="choice">
-                        <input type="radio" name="story" value="{{ s.key }}" {% if loop.first %}checked{% endif %} {% if not stories_ready[s.key] %}disabled{% endif %}>
+                        <input type="radio" name="story" value="{{ s.key }}" {% if (form and form.story == s.key) or (not form and loop.first) %}checked{% endif %} {% if not stories_ready[s.key] %}disabled{% endif %}>
                         <span class="choice-body">
                             <span class="choice-icon" aria-hidden="true">{{ s.icon }}</span>
                             <span>
@@ -74,32 +74,33 @@
                 <h2>3. About the child</h2>
                 <div class="row">
                     <label class="field">
-                        <span class="field-label">Name</span>
-                        <input class="text-input" type="text" name="name" required maxlength="{{ about_limits.name }}" placeholder="e.g. Maya">
+                        <span class="field-label">Name <span class="optional">(a real first name: it's printed on the cover)</span></span>
+                        <input class="text-input" type="text" name="name" required maxlength="{{ about_limits.name }}" placeholder="e.g. Maya" value="{{ form.name if form else '' }}">
                     </label>
                     <label class="field">
                         <span class="field-label">Age <span class="optional">(optional)</span></span>
-                        <input class="text-input" type="text" name="age" maxlength="{{ about_limits.age }}" placeholder="e.g. 6">
+                        <input class="text-input" type="text" name="age" maxlength="{{ about_limits.age }}" placeholder="e.g. 6" value="{{ form.age if form else '' }}">
                     </label>
                 </div>
                 <fieldset class="field" style="border:0;padding:0;margin:0 0 1rem">
                     <legend class="field-label">The story calls them</legend>
                     <div class="pills">
-                        <label class="pill"><input type="radio" name="pronoun" value="he"><span>he / his</span></label>
-                        <label class="pill"><input type="radio" name="pronoun" value="she"><span>she / her</span></label>
-                        <label class="pill"><input type="radio" name="pronoun" value="they" checked><span>they / their</span></label>
+                        <label class="pill"><input type="radio" name="pronoun" value="he" {% if form and form.pronoun == 'he' %}checked{% endif %}><span>he / his</span></label>
+                        <label class="pill"><input type="radio" name="pronoun" value="she" {% if form and form.pronoun == 'she' %}checked{% endif %}><span>she / her</span></label>
+                        <label class="pill"><input type="radio" name="pronoun" value="they" {% if not form or form.pronoun == 'they' %}checked{% endif %}><span>they / their</span></label>
                     </div>
                 </fieldset>
                 <label class="field">
                     <span class="field-label">Favorite things <span class="optional">(optional)</span></span>
-                    <input class="text-input" type="text" name="favorites" maxlength="{{ about_limits.favorites }}" placeholder="e.g. dinosaurs, pancakes, the color purple">
+                    <input class="text-input" type="text" name="favorites" maxlength="{{ about_limits.favorites }}" placeholder="e.g. dinosaurs, pancakes, the color purple" value="{{ form.favorites if form else '' }}">
                 </label>
                 <label class="field" style="margin-bottom:0">
                     <span class="field-label">All about me <span class="optional">(optional, for the back page)</span></span>
-                    <textarea name="about" rows="3" maxlength="{{ about_limits.about }}" placeholder="e.g. Loves climbing trees and wants to be an astronaut."></textarea>
+                    <textarea name="about" rows="3" maxlength="{{ about_limits.about }}" placeholder="e.g. Loves climbing trees and wants to be an astronaut.">{{ form.about if form else '' }}</textarea>
                 </label>
             </div>
 
+            <p id="form-error" class="alert alert-error" role="alert" hidden></p>
             <div class="buy">
                 <div class="buy-price">
                     <strong>{{ price | dollars }}</strong> per book, from your balance of <strong>{{ account.balance | dollars }}</strong>
@@ -193,7 +194,31 @@
     const form = document.getElementById("make-form");
     const sending = document.getElementById("sending");
     const go = document.getElementById("go");
-    form.addEventListener("submit", () => { stopCamera(); if (go) go.disabled = true; sending.hidden = false; });
-    window.addEventListener("pageshow", () => { sending.hidden = true; if (go) go.disabled = false; });
+    const formError = document.getElementById("form-error");
+    let checked = false;
+    form.addEventListener("submit", async (e) => {
+        if (!checked) {
+            // Check the name and About Me first, so a rejection keeps the photo.
+            e.preventDefault();
+            if (go) go.disabled = true;
+            const data = new FormData(form);
+            data.delete("photo");
+            let verdict = { ok: true };
+            try { verdict = await (await fetch("/about/check", { method: "POST", body: data })).json(); } catch (err) {}
+            if (!verdict.ok) {
+                formError.textContent = verdict.message;
+                formError.hidden = false;
+                formError.scrollIntoView({ behavior: "smooth", block: "center" });
+                if (go) go.disabled = false;
+                return;
+            }
+            checked = true;
+            formError.hidden = true;
+            form.requestSubmit();
+            return;
+        }
+        stopCamera(); if (go) go.disabled = true; sending.hidden = false;
+    });
+    window.addEventListener("pageshow", () => { sending.hidden = true; checked = false; if (go) go.disabled = false; });
 </script>
 {% endblock %}

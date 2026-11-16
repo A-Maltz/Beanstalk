@@ -6,9 +6,6 @@ tracking, a quality loop, and text placement that is measured, not hoped for.
 
 ## Blocking right now
 
-- [ ] **The Gemini key is on the free tier** (Nov 16: 429, "limit: 0" for
-  gemini-3.1-flash-lite-image). Image models have no free quota, so the key's
-  Google Cloud project needs billing (paid tier) before anything real is drawn.
 - [ ] **Draw the real scenes**: `python pregen.py` (both stories' character
   bibles and all 40 scenes, into the live database). Estimated ~$2-3 once.
   Until then the live site shows both stories as "coming soon".
@@ -19,6 +16,26 @@ tracking, a quality loop, and text placement that is measured, not hoped for.
 - [ ] **Run the storybook-review skill** (needs the skill text and Claude in
   Chrome connected), append each run to `review-log.md`, fix the top item, repeat.
 - [ ] Test with a photo I haven't been developing with. Make one PDF per story.
+
+## Printed books (Lulu sandbox)
+
+- [ ] **Lulu sandbox keys** aren't set yet, so the print flow runs in its
+  offline test mode (estimated prices, fake job id). Needs `LULU_CLIENT_KEY`
+  and `LULU_CLIENT_SECRET` from developers.sandbox.lulu.com in `.env` and on
+  Render, then one real sandbox order.
+- [ ] The product (`1100X0850.FC.STD.PB.080CW444.GXX`, 11 x 8.5 in color
+  paperback) is unverified against Lulu: their cost call will reject it if
+  that combination doesn't exist.
+- Paperback needs at least 32 interior pages; the story fills 22 (copyright,
+  20 pages, The End), so 10 "Draw your own adventure" pages pad it. A
+  24-page hardcover or a saddle-stitched book would need no padding but costs
+  more.
+- The screen book is 4:3; the print trim is 11 x 8.5 in (1.29:1). Full-page
+  art is cropped about 2% at each side for print, and text keeps ~0.33 in
+  from the trim, less than Lulu's recommended 0.5 in safety margin.
+- Lulu fetches the print files from `/print-files/<token>/`; locally it
+  can't reach them, so real orders only work from the deployed site.
+- No webhook from Lulu: status is re-read when the order page is opened.
 
 ## Cost vs. price (the honest problem)
 
@@ -31,8 +48,13 @@ tracking, a quality loop, and text placement that is measured, not hoped for.
 - Ways down, in order of size: fewer retries on pages where the hero is small
   (the check is strict); a cheaper analysis model; drawing at a lower
   resolution; caching the hero across books from the same photo.
-- The rates in `pricing.py` are estimates from third-party listings; replace
-  them with Google's billing numbers once a real invoice exists.
+- Rates in `pricing.py` were checked against Google's pricing page on Nov 16:
+  $0.0336 per Flash Lite picture. The checker (Gemini 3.8 Flash) costs
+  $0.75 / $3.75 per million tokens until Dec 31, then doubles. Its thinking
+  tokens weren't being counted until Nov 16; they are now.
+- Gemini 3.1 Flash-Lite as the checker would cost about a fifth as much; it
+  needs testing on real pages first, because a checker that misses a face
+  puts text over it.
 
 ## Money
 

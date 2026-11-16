@@ -1,6 +1,7 @@
 """
-Lays a finished book out as a PDF: a designed cover, the 20 template pages,
-and the About Me back page.
+Lays a finished book out as a PDF: a designed cover, the copyright page,
+the 20 template pages, and the About Me back cover. Also the two print
+files Lulu needs (interior with bleed, and a wraparound cover).
 
 Each story page is drawn from its layout plan (layout.place()): the art in
 its box, then the text exactly where the plan put it - on the art where it
@@ -12,6 +13,8 @@ cover isn't generated art: it's drawn here around the child's character
 reference, so it costs no image call.
 """
 
+import os
+from datetime import datetime, timezone
 from io import BytesIO
 
 from PIL import Image
@@ -94,18 +97,18 @@ def _outlined(c: canvas.Canvas, lines, center_x, top_y, fill, outline, size):
         c.restoreState()
 
 
-def _story_page(c: canvas.Canvas, art: bytes, plan: dict):
+def _story_page(c: canvas.Canvas, art: bytes, plan: dict, W=PAGE_W, H=PAGE_H):
     c.setFillColor(PAPER)
-    c.rect(0, 0, PAGE_W, PAGE_H, stroke=0, fill=1)
+    c.rect(0, 0, W, H, stroke=0, fill=1)
 
     ax, ay, aw, ah = plan["art"]
     if plan["mode"] == "band" and aw < 1:  # shrunk to clear the text: never crop
-        _draw_contain(c, _image(art), ax * PAGE_W, PAGE_H - (ay + ah) * PAGE_H, aw * PAGE_W, ah * PAGE_H)
+        _draw_contain(c, _image(art), ax * W, H - (ay + ah) * H, aw * W, ah * H)
     else:
-        _draw_cover(c, _image(art), ax * PAGE_W, PAGE_H - (ay + ah) * PAGE_H, aw * PAGE_W, ah * PAGE_H)
+        _draw_cover(c, _image(art), ax * W, H - (ay + ah) * H, aw * W, ah * H)
 
     bx, by, bw, bh = plan["box"]
-    x, top, w, h = bx * PAGE_W, PAGE_H - by * PAGE_H, bw * PAGE_W, bh * PAGE_H
+    x, top, w, h = bx * W, H - by * H, bw * W, bh * H
     size = plan["size"]
     on_art = plan["mode"] == "overlay"
     dark_text = plan["color"] == "ink"
@@ -155,9 +158,9 @@ def _bezier(points, t):
             u**3 * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t**3 * y3)
 
 
-def _beanstalk(c):
-    stem_x = PAGE_W * 0.5
-    points = [(stem_x, PAGE_H * 0.1), (stem_x - 60, PAGE_H * 0.35), (stem_x + 70, PAGE_H * 0.6), (stem_x - 10, PAGE_H * 1.02)]
+def _beanstalk(c, W, H):
+    stem_x = W * 0.5
+    points = [(stem_x, H * 0.1), (stem_x - 60, H * 0.35), (stem_x + 70, H * 0.6), (stem_x - 10, H * 1.02)]
     c.saveState()
     c.setStrokeColor(STALK)
     c.setLineCap(1)
@@ -187,31 +190,31 @@ def _pine(c, x, base, height, color):
         c.drawPath(path, stroke=0, fill=1)
 
 
-def _forest(c):
+def _forest(c, W, H):
     for x, h, color in ((0.44, 230, PINE_FAR), (0.56, 260, PINE_FAR), (0.5, 330, PINE), (0.04, 210, PINE_FAR), (0.97, 240, PINE)):
-        _pine(c, PAGE_W * x, PAGE_H * 0.12, h, color)
+        _pine(c, W * x, H * 0.12, h, color)
 
 
-def _cover_page(c, story: Story, name: str, portrait: bytes):
+def _cover_page(c, story: Story, name: str, portrait: bytes, W=PAGE_W, H=PAGE_H):
     """A designed cover: no generated art, just shapes, the title and the
     child's character reference in a frame."""
-    c.linearGradient(0, PAGE_H, 0, 0, (SKY_TOP, SKY_BOTTOM), extend=True)
+    c.linearGradient(0, H, 0, 0, (SKY_TOP, SKY_BOTTOM), extend=True)
     c.setFillColor(SUN)
-    c.circle(PAGE_W * 0.94, PAGE_H * 0.92, 44, stroke=0, fill=1)
+    c.circle(W * 0.94, H * 0.92, 44, stroke=0, fill=1)
     for color, base, rise in ((HILL_FAR, 0.2, 0.1), (HILL, 0.12, 0.08)):
         c.setFillColor(color)
         path = c.beginPath()
         path.moveTo(0, 0)
-        path.lineTo(0, PAGE_H * base)
-        path.curveTo(PAGE_W * 0.3, PAGE_H * (base + rise), PAGE_W * 0.6, PAGE_H * (base - rise * 0.6),
-                     PAGE_W, PAGE_H * (base + rise * 0.5))
-        path.lineTo(PAGE_W, 0)
+        path.lineTo(0, H * base)
+        path.curveTo(W * 0.3, H * (base + rise), W * 0.6, H * (base - rise * 0.6),
+                     W, H * (base + rise * 0.5))
+        path.lineTo(W, 0)
         path.close()
         c.drawPath(path, stroke=0, fill=1)
-    (_beanstalk if story.key == "jack" else _forest)(c)
+    (_beanstalk if story.key == "jack" else _forest)(c, W, H)
 
-    text_x, text_w = MARGIN * 0.8, PAGE_W * 0.36
-    y = PAGE_H - MARGIN - 20
+    text_x, text_w = MARGIN * 0.8, W * 0.36
+    y = H - MARGIN - 20
     accent = GREEN if story.key == "jack" else RED
     for text, size, color in ((story.title, 54, INK), (f"starring {name}", 32, accent)):
         lines = wrap(text, size, text_w)
@@ -220,10 +223,10 @@ def _cover_page(c, story: Story, name: str, portrait: bytes):
 
     img = _image(portrait)
     iw, ih = img.getSize()
-    box_w, box_h = PAGE_W * 0.34, PAGE_H * 0.68
+    box_w, box_h = W * 0.34, H * 0.68
     scale = min(box_w / iw, box_h / ih)
     w, h = iw * scale, ih * scale
-    x, y = PAGE_W * 0.76 - w / 2, PAGE_H * 0.12
+    x, y = W * 0.76 - w / 2, H * 0.12
     c.setFillColor(CREAM)
     c.roundRect(x - 10, y - 10, w + 20, h + 20, 26, stroke=0, fill=1)
     _draw_contain(c, img, x, y, w, h, radius=18)
@@ -232,15 +235,15 @@ def _cover_page(c, story: Story, name: str, portrait: bytes):
 # ---------- About Me ----------
 
 
-def _about_page(c, about: dict, portrait: bytes):
+def _about_page(c, about: dict, portrait: bytes, W=PAGE_W, H=PAGE_H):
     c.setFillColor(PAPER)
-    c.rect(0, 0, PAGE_W, PAGE_H, stroke=0, fill=1)
-    frame_w, frame_h = PAGE_W * 0.38, PAGE_H - 2 * MARGIN
+    c.rect(0, 0, W, H, stroke=0, fill=1)
+    frame_w, frame_h = W * 0.38, H - 2 * MARGIN
     _draw_contain(c, _image(portrait), MARGIN, MARGIN, frame_w, frame_h, radius=24)
 
     x = MARGIN * 2 + frame_w
-    width = PAGE_W - x - MARGIN
-    y = PAGE_H - MARGIN - 28
+    width = W - x - MARGIN
+    y = H - MARGIN - 28
     c.setFillColor(GREEN)
     c.setFont(FONT, 28)
     c.drawString(x, y, "About Me")
@@ -267,17 +270,155 @@ def _about_page(c, about: dict, portrait: bytes):
         y -= 18
 
 
-def build_pdf(story: Story, pages: list[tuple[bytes, dict]], about: dict, portrait: bytes) -> bytes:
-    """pages: (art bytes, layout plan) for story pages 1-20, in order."""
+# ---------- Copyright and end pages ----------
+
+PUBLISHER = os.environ.get("PUBLISHER", "Beanstalk Books")
+PUBLISHER_SITE = os.environ.get("PUBLISHER_SITE", "beanstalk.allotify.dev")
+SOURCES = {
+    "jack": "Adapted from the traditional English fairy tale \"Jack and the Beanstalk\", which is in the public domain.",
+    "red": "Adapted from the traditional European folk tale \"Little Red Riding Hood\", which is in the public domain.",
+}
+
+
+def _centered_lines(c, lines, W, y, size, color, leading=1.45):
+    c.setFillColor(color)
+    c.setFont(FONT, size)
+    for line in lines:
+        c.drawCentredString(W / 2, y, line)
+        y -= size * leading
+    return y
+
+
+def copyright_lines(story: Story, about: dict, made: datetime) -> list[str]:
+    """The copyright page's notice, shared by the PDF and the web reader."""
+    return [line for line in [
+        f"Text and illustrations copyright © {made.year} {PUBLISHER}. All rights reserved.",
+        "No part of this book may be reproduced without written permission from the publisher.",
+        SOURCES.get(story.key, ""),
+        "Illustrations were made with AI from a photo supplied by the reader, then checked and laid out by the publisher.",
+        f"Published by {PUBLISHER} · {PUBLISHER_SITE}",
+        f"First edition, made for {about['name']} on {made:%B} {made.day}, {made.year}.",
+    ] if line]
+
+
+def _copyright_page(c, story: Story, about: dict, made: datetime, W=PAGE_W, H=PAGE_H):
+    """The first page inside the book: who published it and the notice."""
+    c.setFillColor(PAPER)
+    c.rect(0, 0, W, H, stroke=0, fill=1)
+    width = W * 0.6
+    y = H * 0.62
+    y = _centered_lines(c, wrap(f"{story.title}, starring {about['name']}", 22, width), W, y, 22, INK, 1.3)
+    y -= 18
+    for text in copyright_lines(story, about, made):
+        y = _centered_lines(c, simpleSplit(text, FONT, 11, width), W, y, 11, MUTED) - 8
+
+
+def _end_page(c, W=PAGE_W, H=PAGE_H):
+    c.setFillColor(PAPER)
+    c.rect(0, 0, W, H, stroke=0, fill=1)
+    _centered_lines(c, ["The End"], W, H / 2 - 10, 48, GREEN)
+
+
+def _drawing_page(c, W=PAGE_W, H=PAGE_H):
+    """Filler for print page counts: a framed space to draw in."""
+    c.setFillColor(PAPER)
+    c.rect(0, 0, W, H, stroke=0, fill=1)
+    _centered_lines(c, ["Draw your own adventure"], W, H - MARGIN - 30, 22, MUTED)
+    c.setStrokeColor(MUTED)
+    c.setDash(6, 6)
+    c.roundRect(MARGIN + 20, MARGIN + 20, W - 2 * MARGIN - 40, H - 2 * MARGIN - 90, 18, stroke=1, fill=0)
+
+
+# ---------- The books ----------
+
+
+def build_pdf(story: Story, pages: list[tuple[bytes, dict]], about: dict, portrait: bytes,
+              made: datetime | None = None) -> bytes:
+    """The download: cover, copyright page, story pages 1-20 (so the story
+    starts on the first page after the copyright page), About Me on the back.
+    pages: (art bytes, layout plan) for story pages 1-20, in order."""
+    made = made or datetime.now(timezone.utc)
     out = BytesIO()
     c = canvas.Canvas(out, pagesize=(PAGE_W, PAGE_H))
     c.setTitle(f"{story.title}, starring {about['name']}")
+    c.setAuthor(PUBLISHER)
     _cover_page(c, story, about["name"], portrait)
+    c.showPage()
+    _copyright_page(c, story, about, made)
     c.showPage()
     for art, plan in pages:
         _story_page(c, art, plan)
         c.showPage()
     _about_page(c, about, portrait)
+    c.showPage()
+    c.save()
+    return out.getvalue()
+
+
+# Print files for Lulu. The trim is 11 x 8.5 in landscape; files carry a
+# 0.125 in bleed on every side, so an interior page is 11.25 x 8.75 in.
+BLEED = 0.125 * 72
+PRINT_W, PRINT_H = 11 * 72 + 2 * BLEED, 8.5 * 72 + 2 * BLEED
+
+
+def print_page_count(minimum: int, multiple: int) -> int:
+    """Copyright + 20 story pages + The End, padded up to what the binding needs."""
+    n = max(22, minimum)
+    return n + (-n) % multiple
+
+
+def build_print_interior(story: Story, pages: list[tuple[bytes, dict]], about: dict,
+                         made: datetime, page_count: int) -> bytes:
+    """Interior for printing: copyright page first (page 1, a right-hand
+    page), the story from page 2, The End, then drawing pages to make up the
+    count the binding needs. The covers are a separate file."""
+    out = BytesIO()
+    c = canvas.Canvas(out, pagesize=(PRINT_W, PRINT_H))
+    c.setTitle(f"{story.title}, starring {about['name']} (interior)")
+    _copyright_page(c, story, about, made, PRINT_W, PRINT_H)
+    c.showPage()
+    for art, plan in pages:
+        _story_page(c, art, plan, PRINT_W, PRINT_H)
+        c.showPage()
+    _end_page(c, PRINT_W, PRINT_H)
+    c.showPage()
+    for _ in range(page_count - 22):
+        _drawing_page(c, PRINT_W, PRINT_H)
+        c.showPage()
+    c.save()
+    return out.getvalue()
+
+
+def build_print_cover(story: Story, about: dict, portrait: bytes, width: float, height: float) -> bytes:
+    """One sheet wrapped around the book: back cover (About Me) on the left,
+    the spine in the middle, the front cover on the right. width and height
+    come from Lulu's cover-dimensions call and include the bleed."""
+    out = BytesIO()
+    c = canvas.Canvas(out, pagesize=(width, height))
+    c.setTitle(f"{story.title}, starring {about['name']} (cover)")
+    panel = PRINT_W - BLEED  # one cover face plus its outer bleed
+    spine = max(0.0, width - 2 * panel)
+    c.saveState()
+    _about_page(c, about, portrait, panel, height)
+    c.restoreState()
+    if spine:
+        c.setFillColor(GREEN if story.key == "jack" else RED)
+        c.rect(panel, 0, spine, height, stroke=0, fill=1)
+        if spine >= 18:
+            c.saveState()
+            c.translate(panel + spine / 2, height / 2)
+            c.rotate(-90)
+            c.setFillColor(CREAM)
+            c.setFont(FONT, min(12, spine * 0.55))
+            c.drawCentredString(0, -min(12, spine * 0.55) / 3, f"{story.title}, starring {about['name']}")
+            c.restoreState()
+    c.saveState()
+    c.translate(panel + spine, 0)
+    clip = c.beginPath()
+    clip.rect(0, 0, width - panel - spine, height)
+    c.clipPath(clip, stroke=0, fill=0)
+    _cover_page(c, story, about["name"], portrait, width - panel - spine, height)
+    c.restoreState()
     c.showPage()
     c.save()
     return out.getvalue()

@@ -29,6 +29,14 @@ services:
       # pushed Stripe keys and Stripe revokes them.
       - key: STRIPE_SECRET_KEY
         sync: false
+      # Lulu print API, sandbox account (developers.sandbox.lulu.com).
+      # Set in the dashboard, never here.
+      - key: LULU_CLIENT_KEY
+        sync: false
+      - key: LULU_CLIENT_SECRET
+        sync: false
+      - key: PUBLISHER
+        value: "Beanstalk Books"
       - key: BOOKS_PER_DAY
         value: "10"
       # Image calls in flight at once (all 20 pages of a book by default).

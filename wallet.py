@@ -18,6 +18,7 @@ is back on the balance.
 
 import logging
 import os
+import re
 
 import stripe
 from fastapi import APIRouter, HTTPException, Request
@@ -98,7 +99,10 @@ async def fund(request: Request):
         amount = int(form.get("amount", 0))
     except ValueError:
         amount = 0
-    if amount not in TOP_UPS:
+    # A print order can ask for exactly its shortfall and come back to it.
+    back = str(form.get("next", ""))
+    back = back if re.fullmatch(r"/print/[0-9a-f]{32}", back) else ""
+    if amount not in TOP_UPS and not (back and 100 <= amount <= 20000):
         raise HTTPException(400, "Pick one of the amounts shown.")
     uid = ui.user_id(request)
     base = _base(request)
@@ -115,8 +119,8 @@ async def fund(request: Request):
         "client_reference_id": str(uid),
         "customer_email": request.session.get("email") or None,
         "metadata": {"user_id": str(uid)},
-        "success_url": f"{base}/wallet/return?session_id={{CHECKOUT_SESSION_ID}}",
-        "cancel_url": f"{base}/wallet?msg=canceled",
+        "success_url": f"{base}/wallet/return?session_id={{CHECKOUT_SESSION_ID}}" + (f"&next={back}" if back else ""),
+        "cancel_url": f"{base}{back}" if back else f"{base}/wallet?msg=canceled",
     })
     with db.session() as s:
         s.add(db.Transaction(
@@ -157,7 +161,7 @@ def settle_pending(user_id: int) -> None:
 
 
 @router.get("/wallet/return")
-def fund_return(request: Request, session_id: str = ""):
+def fund_return(request: Request, session_id: str = "", next: str = ""):
     uid = ui.user_id(request)
     with db.session() as s:
         tx = s.scalar(select(db.Transaction).where(db.Transaction.stripe_id == session_id))
@@ -167,6 +171,8 @@ def fund_return(request: Request, session_id: str = ""):
             _settle(s, tx)
             s.commit()
         status = tx.status
+    if re.fullmatch(r"/print/[0-9a-f]{32}", next) and status == "completed":
+        return RedirectResponse(next, status_code=303)
     return RedirectResponse(f"/wallet?msg={'funded' if status == 'completed' else 'pending'}", status_code=303)
 
 
