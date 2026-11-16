@@ -295,7 +295,7 @@ def book_costs(book_ids: list[str] | None = None) -> dict[str, dict]:
         calls = s.scalars(query).all()
     out: dict[str, dict] = {}
     for call in calls:
-        dollars = pricing.cost(call.model, call.input_tokens, call.output_tokens, call.images)
+        dollars = pricing.cost(call.model, call.input_tokens, call.output_tokens, call.images, call.image_tokens)
         book = out.setdefault(call.book_id, {"total": 0.0, "calls": 0, "fake": False, "by": {}})
         book["total"] += dollars
         book["calls"] += 1

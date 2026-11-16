@@ -33,13 +33,14 @@ import hashlib
 import json
 import os
 import random
+import statistics
 import time
 from io import BytesIO
 from typing import Callable
 
 from google import genai
 from google.genai import errors, types
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps, ImageStat
+from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageOps, ImageStat
 
 import template
 from stories import STYLE, Story, StoryPage
@@ -54,6 +55,13 @@ MAX_INPUT_SIDE = 1536
 # A picture that loses more than this share of its area to padding bars is
 # redrawn once rather than just cropped.
 MAX_BLANK_SHARE = 0.06
+# A picture within this much of the slot's shape is cropped to fit; further
+# off, it would be padded with a blurred copy of itself, so it's redrawn.
+FIT_TOLERANCE = 0.12
+# A row-to-row jump this many times the picture's typical change means a
+# flat band or a second panel was stitched on (measured on the first 40 scenes:
+# good pages scored under 4, stitched ones 5 to 18).
+SEAM_LIMIT = 5.0
 
 IDENTITY = (
     "Keep the child's real facial identity so family would instantly "
@@ -112,13 +120,17 @@ def _report(**fields) -> None:
         pass  # Cost logging must never break drawing.
 
 
-def _usage(response) -> tuple[int, int]:
+def _usage(response) -> tuple[int, int, int]:
+    """Input tokens, all output tokens, and how many of the output tokens
+    were image (billed at the image rate; the rest at the text rate)."""
     meta = getattr(response, "usage_metadata", None)
     if meta is None:
-        return 0, 0
+        return 0, 0, 0
+    image_tokens = sum(d.token_count or 0 for d in getattr(meta, "candidates_tokens_details", None) or []
+                       if "IMAGE" in str(getattr(d, "modality", "")))
     # Thinking tokens are billed as output too, but aren't in candidates_token_count.
     thoughts = getattr(meta, "thoughts_token_count", 0) or 0
-    return (meta.prompt_token_count or 0), (meta.candidates_token_count or 0) + thoughts
+    return (meta.prompt_token_count or 0), (meta.candidates_token_count or 0) + thoughts, image_tokens
 
 
 def _get_client() -> genai.Client:
@@ -147,14 +159,14 @@ def _generate(model: str, contents: list, config: types.GenerateContentConfig):
         started = time.perf_counter()
         try:
             response = _get_client().models.generate_content(model=model, contents=contents, config=config)
-            tokens_in, tokens_out = _usage(response)
+            tokens_in, tokens_out, image_tokens = _usage(response)
             images = sum(
                 1
                 for c in response.candidates or []
                 for p in (c.content.parts if c.content else None) or []
                 if p.inline_data is not None
             )
-            _report(model=model, input_tokens=tokens_in, output_tokens=tokens_out, images=images,
+            _report(model=model, input_tokens=tokens_in, output_tokens=tokens_out, image_tokens=image_tokens, images=images,
                     ms=int((time.perf_counter() - started) * 1000), ok=True, transport_retry=attempt - 1)
             return response
         except errors.APIError as exc:
@@ -255,7 +267,7 @@ def _fit(image: Image.Image, aspect: str) -> Image.Image:
     aw, ah = (int(n) for n in aspect.split(":"))
     target = aw / ah
     w, h = image.size
-    if abs((w / h) / target - 1) < 0.12:
+    if abs((w / h) / target - 1) < FIT_TOLERANCE:
         if w / h > target:
             new_w = round(h * target)
             return image.crop(((w - new_w) // 2, 0, (w - new_w) // 2 + new_w, h))
@@ -270,16 +282,24 @@ def _fit(image: Image.Image, aspect: str) -> Image.Image:
     return backdrop
 
 
+def _off_shape(image: Image.Image, aspect: str) -> float:
+    aw, ah = (int(n) for n in aspect.split(":"))
+    return abs((image.width / image.height) / (aw / ah) - 1)
+
+
 def _draw(prompt: str, *images: Image.Image, aspect: str) -> bytes:
-    """Generate one picture and return it as a PNG of exactly `aspect`."""
-    best, best_blank = None, 1.0
+    """Generate one picture and return it as a PNG of exactly `aspect`. A
+    picture with padding bars, or the wrong shape (which _fit would have to
+    pad with a blurred copy), is drawn once more and the better one kept."""
+    best, best_bad = None, None
     for _ in range(2):
         raw = Image.open(BytesIO(_call_model(prompt, *images, aspect=aspect))).convert("RGB")
         trimmed = _trim_bars(raw)
         blank = 1 - (trimmed.width * trimmed.height) / (raw.width * raw.height)
-        if blank < best_blank:
-            best, best_blank = trimmed, blank
-        if blank <= MAX_BLANK_SHARE:
+        bad = max(blank - MAX_BLANK_SHARE, 0) + max(_off_shape(trimmed, aspect) - FIT_TOLERANCE, 0)
+        if best_bad is None or bad < best_bad:
+            best, best_bad = trimmed, bad
+        if bad == 0:
             break
     out = BytesIO()
     _fit(best, aspect).save(out, "PNG")
@@ -416,6 +436,7 @@ def analyze(image_bytes: bytes, story: Story, page: StoryPage, hero_ref: bytes |
         time.sleep(0.3)
         fail = random.random() < FAKE_FAIL_RATE
         found = {
+            "seam": 0.0,
             "faces": [(0.48, 0.24, 0.72, 0.36)] if page.hero else [],
             "focus": [], "hero": [(0.45, 0.2, 0.9, 0.4)] if page.hero else [],
             "lettering": [], "likeness": 2 if fail else 4,
@@ -464,12 +485,33 @@ def analyze(image_bytes: bytes, story: Story, page: StoryPage, hero_ref: bytes |
         "likeness": int(raw.get("likeness") or 0),
         "count": raw.get("count"),
         "defects": [str(d) for d in raw.get("defects") or []][:5],
+        "seam": round(seam_score(image_bytes), 1),
     }
     return _verdict(found, page, hero_ref is not None)
 
 
+def _rows_mean(gray: Image.Image) -> list[float]:
+    w, h = gray.size
+    return [ImageStat.Stat(gray.crop((0, y, w, y + 1))).mean[0] for y in range(h)]
+
+
+def seam_score(image_bytes: bytes) -> float:
+    """How sharply the picture changes from one row to the next, at its
+    worst, compared with its typical row-to-row change. A flat band of empty
+    color or a second strip stitched on scores high."""
+    gray = Image.open(BytesIO(image_bytes)).convert("L")
+    gray = gray.resize((240, max(2, round(240 * gray.height / gray.width))))
+    w, h = gray.size
+    change = _rows_mean(ImageChops.difference(gray.crop((0, 0, w, h - 1)), gray.crop((0, 1, w, h))))
+    middle = change[int(h * 0.1):int(h * 0.9)] or change
+    return max(middle) / max(statistics.median(change), 0.5)
+
+
 def _verdict(found: dict, page: StoryPage, check_likeness: bool) -> dict:
     problems = []
+    if found.get("seam", 0) > SEAM_LIMIT:
+        problems.append("there is a flat empty band or a separate strip across the picture; "
+                        "paint one continuous scene that fills the whole frame")
     if page.hero:
         n = len(found["hero"])
         if n != 1:

@@ -282,6 +282,8 @@ class ApiCall(Base):
     input_tokens: Mapped[int] = mapped_column(Integer, default=0)
     output_tokens: Mapped[int] = mapped_column(Integer, default=0)
     images: Mapped[int] = mapped_column(Integer, default=0)
+    # Of output_tokens, how many were picture (the rest bill at the text rate).
+    image_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     ms: Mapped[int] = mapped_column(Integer, default=0)
     ok: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -339,7 +341,7 @@ def record_call(fields: dict) -> None:
     import pricing
 
     cost = pricing.cost(fields.get("model", ""), fields.get("input_tokens", 0),
-                        fields.get("output_tokens", 0), fields.get("images", 0))
+                        fields.get("output_tokens", 0), fields.get("images", 0), fields.get("image_tokens"))
     try:
         with session() as s:
             s.add(ApiCall(
@@ -347,7 +349,7 @@ def record_call(fields: dict) -> None:
                 purpose=fields.get("purpose", "other") + ("+transport-retry" if fields.get("transport_retry") else ""),
                 attempt=fields.get("attempt", 1), model=fields.get("model", ""),
                 input_tokens=fields.get("input_tokens", 0), output_tokens=fields.get("output_tokens", 0),
-                images=fields.get("images", 0), cost_usd=cost, ms=fields.get("ms", 0),
+                images=fields.get("images", 0), image_tokens=fields.get("image_tokens"), cost_usd=cost, ms=fields.get("ms", 0),
                 ok=fields.get("ok", True), fake=fields.get("fake", False), error=fields.get("error", ""),
             ))
             s.commit()

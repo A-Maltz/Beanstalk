@@ -32,12 +32,20 @@ def rate(model: str) -> tuple[float, float, float]:
     return RATES.get(model, DEFAULT_RATE)
 
 
-def cost(model: str, input_tokens: int, output_tokens: int, images: int) -> float:
-    """Dollars for one call. Output tokens of a call that returned images
-    are billed at the image rate."""
+# A 1K picture is 1,120 image tokens (Google's pricing page). A picture call
+# also returns ~375 text/thinking tokens, billed at the text rate.
+IMAGE_TOKENS = 1120
+
+
+def cost(model: str, input_tokens: int, output_tokens: int, images: int, image_tokens: int | None = None) -> float:
+    """Dollars for one call. Image output tokens bill at the image rate and
+    the rest of the output at the text rate. Calls logged before the split
+    was recorded assume 1,120 image tokens per picture."""
     rin, rtext, rimage = rate(model)
-    out_rate = rimage if images else rtext
-    return (input_tokens * rin + output_tokens * out_rate) / 1_000_000
+    if image_tokens is None:
+        image_tokens = min(output_tokens, IMAGE_TOKENS * images)
+    text_tokens = max(0, output_tokens - image_tokens)
+    return (input_tokens * rin + image_tokens * rimage + text_tokens * rtext) / 1_000_000
 
 
 # ---------- Printed copies ----------
