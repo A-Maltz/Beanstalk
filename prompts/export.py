@@ -57,7 +57,7 @@ d["bible_red_standin"] = {"prompt": cap[-1], "images": 0, "aspect": "3:4"}
 J, R = stories.JACK, stories.RED
 def names(story, page):
     keys = (["hero"] if page.hero else []) + list(page.cast)
-    return [f"the **{story.character(k).name}** picture (step 3)" if k != "hero" else "your **stand-in hero** picture (step 2)" for k in keys]
+    return [f"the **{story.character(k).name.removeprefix('the ')}** picture (step 3)" if k != "hero" else "your **stand-in hero** picture (step 2)" for k in keys]
 
 def block(title, key, attach, look, model="Nano Banana 2 Lite (`gemini-3.1-flash-lite-image`)"):
     item = d[key]

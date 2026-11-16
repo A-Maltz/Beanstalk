@@ -235,7 +235,7 @@ Do not draw any text, letters, words, numbers, captions, signs, logos, speech bu
 
 - **Model:** Nano Banana 2 Lite (`gemini-3.1-flash-lite-image`)
 - **Aspect ratio:** 16:9
-- **Attach, in this order:** 1. your **stand-in hero** picture (step 2); 2. the **the old man** picture (step 3)
+- **Attach, in this order:** 1. your **stand-in hero** picture (step 2); 2. the **old man** picture (step 3)
 - **Check:** **Exactly five beans**, one each of red, blue, gold, purple and green. This page failed most often in development.
 
 ```text
