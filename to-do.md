@@ -6,26 +6,47 @@ tracking, a quality loop, and text placement that is measured, not hoped for.
 
 ## Blocking right now
 
-- [ ] **Draw the real scenes**: `python pregen.py` (both stories' character
-  bibles and all 40 scenes, into the live database). Estimated ~$2-3 once.
-  Until then the live site shows both stories as "coming soon".
-- [ ] **First real book, timed.** The 60-second target is only proven in test
-  mode (13 s with fake 1.5 s pictures). Real pictures take ~10-20 s each; all
-  20 pages run at once, so the real number depends on Gemini's rate limit. If
-  it limits, lower `MAX_PARALLEL_IMAGES` and measure again.
-- [ ] **Run the storybook-review skill** (needs the skill text and Claude in
-  Chrome connected), append each run to `review-log.md`, fix the top item, repeat.
-- [ ] Test with a photo I haven't been developing with. Make one PDF per story.
+- [x] **Real scenes drawn** (Nov 16): both bibles and all 40 scenes are in the
+  live database. 30 came from `pregen.py`; 10 that had flat bands, stitched
+  strips or blurred side bars were redrawn by hand in AI Studio and loaded
+  with `scenepack.py import` (same checks as the app).
+- [x] **Real books, timed, with a photo not used in development** (Nov 16):
+  `samples/JackAndTheBeanstalk.pdf` and `samples/LittleRedRidingHood.pdf`.
+  Run locally against the live database: Red 69 s, of which 12 s was
+  binding, nearly all of it moving 10 MB between my laptop and Neon. On
+  Render (same AWS region as Neon) that step is about a second, which puts
+  the book at ~55 s. **Still to confirm on the live site** (the
+  `book_ready` event records the seconds).
+- [ ] **Run the storybook-review skill** (needs Claude in Chrome connected),
+  append each run to `review-log.md`, fix the top item, repeat.
+
+### Found while making the real books (Nov 16)
+
+- The likeness check failed 14 of 20 good pages for "hair style" or "age":
+  the checker reads cartoon proportions and a small figure as a different
+  child. Only hair color and skin tone fail a page now; the rest still rank
+  the three tries. Jack went from 94 s / $1.41 to Red's 69 s / $0.82-1.01.
+- The swap used to keep the stand-in's hair and face. The hero is now
+  described in words once per book (`describe_child`) and the edit prompt
+  spells out what must change; the checker compares feature by feature.
+- One hero picture came back with a strip of forest pasted down one side,
+  and the hero is the cover and About Me portrait. Its side edges are now
+  measured (plain gray: 8-16; that one: 53) and it is drawn again if busy.
+- Binding the PDF took 4.5 s, 4 of them reportlab ASCII85-encoding images in
+  pure Python. Turned off: 0.3 s, and the file is smaller.
+- A page no longer starts a new try after 28 s if it already has a picture
+  (`PAGE_BUDGET_SECONDS`), so three slow tries can't push a book past a
+  minute.
+- Style drifts between pages: some read as 3D animated, others as painted
+  storybook. The style line names both; pick one and redraw the scenes if it
+  matters for the grade.
 
 ## Printed books (Lulu sandbox)
 
-- [ ] **Lulu sandbox keys** aren't set yet, so the print flow runs in its
-  offline test mode (estimated prices, fake job id). Needs `LULU_CLIENT_KEY`
-  and `LULU_CLIENT_SECRET` from developers.sandbox.lulu.com in `.env` and on
-  Render, then one real sandbox order.
-- [ ] The product (`1100X0850.FC.STD.PB.080CW444.GXX`, 11 x 8.5 in color
-  paperback) is unverified against Lulu: their cost call will reject it if
-  that combination doesn't exist.
+- [x] Lulu sandbox keys are set locally and on Render; the product
+  (`1100X0850.FC.STD.PB.080CW444.GXX`) is accepted and quoted (Albany NY,
+  mail: $4.19 print + $5.69 ship + $0.86 tax).
+- [ ] One real sandbox order placed from the live site.
 - Paperback needs at least 32 interior pages; the story fills 22 (copyright,
   20 pages, The End), so 10 "Draw your own adventure" pages pad it. A
   24-page hardcover or a saddle-stitched book would need no padding but costs
@@ -39,7 +60,8 @@ tracking, a quality loop, and text placement that is measured, not hoped for.
 
 ## Cost vs. price (the honest problem)
 
-- Estimated cost per book is **about $0.80-1.10**, against a $0.99 price. A
+- Measured cost per book (Nov 16): **$0.82 and $1.01** for Red, $1.41 for
+  Jack before the likeness check was loosened; against a $0.99 price. A
   book is 1 hero picture + up to 20 page edits (fewer on Red: pages 8, 9, 10
   and 16 have no hero and are used as pre-drawn) + one analysis per picture,
   and every failed check adds another picture. At ~$0.039 per picture, retries

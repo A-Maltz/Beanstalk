@@ -18,9 +18,15 @@ from datetime import datetime, timezone
 from io import BytesIO
 
 from PIL import Image
+from reportlab import rl_config
 from reportlab.lib.colors import Color
 from reportlab.lib.utils import ImageReader, simpleSplit
 from reportlab.pdfgen import canvas
+
+# Store pictures as raw binary, not ASCII85 text. Without reportlab's C
+# accelerator the ASCII85 step runs in pure Python and took 4 of the 4.5s it
+# takes to bind a book; it also made the file a quarter bigger.
+rl_config.useA85 = 0
 
 from layout import FONT, LEADING, PAGE_H, PAGE_W, wrap
 from stories import Story

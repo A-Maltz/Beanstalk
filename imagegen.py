@@ -31,6 +31,7 @@ call is reported to CALL_LOG with its token counts, for cost tracking.
 import contextvars
 import hashlib
 import json
+import logging
 import os
 import random
 import re
@@ -45,6 +46,8 @@ from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageOp
 
 import template
 from stories import STYLE, Story, StoryPage
+
+log = logging.getLogger("beanstalk.imagegen")
 
 # Flash Lite is the cheapest image model; GEMINI_IMAGE_MODEL switches it.
 MODEL = os.environ.get("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-lite-image")
@@ -373,7 +376,29 @@ def make_hero(photo_bytes: bytes, story: Story) -> bytes:
         f"light-gray background. {PROPORTIONS} Render the face crisply, in "
         f"high detail.\n{NO_TEXT}"
     )
-    return _draw(prompt, load_image(photo_bytes), aspect="3:4")
+    best = None
+    for _ in range(2):
+        data = _draw(prompt, load_image(photo_bytes), aspect="3:4")
+        busy = edge_busyness(data)
+        if best is None or busy < best[1]:
+            best = (data, busy)
+        if busy <= EDGE_LIMIT:
+            break
+        log.warning("hero has a busy edge (%.0f), probably a stitched-on strip; drawing it again", busy)
+    return best[0]
+
+
+# The hero is drawn on plain gray, so its side edges are nearly flat: 8-16 on
+# every good one so far. One came back with a strip of forest pasted down
+# its left side (53), and the hero is the cover and About Me portrait.
+EDGE_LIMIT = 35.0
+
+
+def edge_busyness(image_bytes: bytes) -> float:
+    gray = Image.open(BytesIO(image_bytes)).convert("L")
+    w, h = gray.size
+    strip = max(2, int(w * 0.06))
+    return max(ImageStat.Stat(gray.crop(box)).stddev[0] for box in ((0, 0, strip, h), (w - strip, 0, w, h)))
 
 
 LOOK_PROMPT = (
@@ -482,7 +507,7 @@ def analyze(image_bytes: bytes, story: Story, page: StoryPage, hero_ref: bytes |
             "seam": 0.0,
             "faces": [(0.48, 0.24, 0.72, 0.36)] if page.hero else [],
             "focus": [], "hero": [(0.45, 0.2, 0.9, 0.4)] if page.hero else [],
-            "lettering": [], "likeness": 2 if fail else 4,
+            "lettering": [], "likeness": 3 if fail else 5, "mismatch": ["hair_color"] if fail else [],
             "count": page.count[1] if page.count else None, "defects": [],
         }
         return _verdict(found, page, hero_ref is not None)
@@ -556,8 +581,12 @@ def seam_score(image_bytes: bytes) -> float:
 
 
 MATCH_FEATURES = ("hair_color", "hair_style", "skin_tone", "apparent_age", "face_shape")
-# Any of these differing fails the page; face shape alone shifts with the art style.
-MUST_MATCH = ("hair_color", "hair_style", "skin_tone", "apparent_age")
+# Any of these differing fails the page. Hair style, age and face shape only
+# lower the score (best-of-three still prefers the closest): on a real book
+# (Nov 16) the checker called them "different" on 14 of 20 good pages, just
+# from the cartoon style and the small figure, and the retries pushed the
+# book to 94s and $1.41.
+MUST_MATCH = ("hair_color", "skin_tone")
 
 
 def _verdict(found: dict, page: StoryPage, check_likeness: bool) -> dict:
@@ -572,8 +601,6 @@ def _verdict(found: dict, page: StoryPage, check_likeness: bool) -> dict:
         wrong = [k.replace("_", " ") for k in found.get("mismatch", []) if k in MUST_MATCH]
         if check_likeness and n and wrong:
             problems.append(f"the hero's {', '.join(wrong)} don't match the child in the reference")
-        elif check_likeness and n and found["likeness"] < 3:
-            problems.append("the hero doesn't look enough like the child in the photo")
     if found["lettering"]:
         problems.append("there is lettering drawn in the picture")
     if page.count and found["count"] is not None and int(found["count"]) != page.count[1]:

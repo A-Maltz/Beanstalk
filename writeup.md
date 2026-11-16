@@ -71,14 +71,19 @@ mail, Nov 16 2026):
 | Printing (Lulu, 32 pages) | $4.19 |
 | Shipping (Lulu, standard mail) | $5.69 |
 | Tax (charged by Lulu) | $0.86 |
-| Generating the book (Gemini) | GEN_COST |
+| Generating the book (Gemini) | $0.90 (measured: $0.82 and $1.01 for two real books, Nov 16) |
 | Card fees (Stripe 2.9% + $0.30 on $26.54) | $1.07 |
-| **Total cost** | **TOTAL_COST** |
+| **Total cost** | **$12.71** |
 
 **What the customer pays:** $19.99 + $5.69 shipping + $0.86 tax =
 **$26.54**, plus the $0.99 for making the book.
 
-**Margin:** MARGIN_LINE
+**Margin:** $27.53 − $12.71 = **$14.82 per printed book (54%)**. The print
+order alone ($26.54 against Lulu's $11.49 and $1.07 in card fees) clears
+$13.98; the $0.99 for making the book covers the ~$0.90 it costs to generate.
+The thin part is the digital book on its own: at $0.99 it roughly breaks
+even, and a book that needs many redraws (one test book hit $1.41) loses a
+little. The printed book is where the money is.
 
 Faster shipping costs the customer more but leaves the margin the same,
 because shipping is passed through at cost. Lulu's quotes for the same NY

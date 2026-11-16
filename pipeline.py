@@ -35,6 +35,10 @@ from stories import STORIES, Story
 log = logging.getLogger("beanstalk.pipeline")
 
 MAX_GENERATIONS = 3
+# No new try starts on a page after this many seconds if it already has a
+# picture: one try is ~13s, so the book stays under a minute (hero ~15s +
+# pages <=~40s + binding <1s) even when a page needs all three.
+PAGE_BUDGET = float(os.environ.get("PAGE_BUDGET_SECONDS", "28"))
 # Image calls in flight at once, across all books. All 20 pages of one book
 # run in parallel by default; lower it if Gemini starts rate limiting.
 PARALLEL = int(os.environ.get("MAX_PARALLEL_IMAGES", "20"))
@@ -150,6 +154,9 @@ async def draw_page(job: Job, number: int, delay: float = 0, instruction: str | 
         best, problems, attempts = None, None, 0
         limit = 1 if instruction else MAX_GENERATIONS
         for attempt in range(1, limit + 1):
+            if best is not None and time.perf_counter() - started > PAGE_BUDGET:
+                log.info("book=%s p%s out of time after %s tries; keeping the best", job.book_id, number, attempts)
+                break
             attempts = attempt
             fields = {"started_at": db.now()} if attempt == 1 else {}
             await _db(_page, job.book_id, number, status="drawing", attempts=attempt, error="", **fields)
