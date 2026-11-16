@@ -57,8 +57,15 @@ def bible(story: Story, redo: bool) -> dict[str, bytes]:
     missing = [c.key for c in story.characters if c.key not in have]
 
     def draw(key):
-        imagegen.CALL_CONTEXT.set({"purpose": "bible", "page": None})
-        return key, _jpeg(imagegen.make_character(story, key, have["hero"]))
+        # Gemini sometimes returns no picture at all; try again before giving up.
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            imagegen.CALL_CONTEXT.set({"purpose": "bible", "page": None, "attempt": attempt})
+            try:
+                return key, _jpeg(imagegen.make_character(story, key, have["hero"]))
+            except RuntimeError as exc:
+                log.warning("%s: %s attempt %s failed: %s", story.key, key, attempt, exc)
+                if attempt == MAX_ATTEMPTS:
+                    raise
 
     with ThreadPoolExecutor(PARALLEL) as pool:
         for key, image in pool.map(draw, missing):
@@ -89,7 +96,11 @@ def scene(story: Story, number: int, refs: dict[str, bytes]) -> None:
         except Exception as exc:
             log.warning("%s p%s attempt %s failed: %s", story.key, number, attempt, exc)
             continue
-        found = imagegen.analyze(image, story, page, refs["hero"] if page.hero else None)
+        try:
+            found = imagegen.analyze(image, story, page, refs["hero"] if page.hero else None)
+        except Exception as exc:
+            log.warning("%s p%s attempt %s couldn't be checked: %s", story.key, number, attempt, exc)
+            continue
         if best is None or found["score"] > best[1]["score"]:
             best = (image, found, attempt)
         if not found["problems"]:

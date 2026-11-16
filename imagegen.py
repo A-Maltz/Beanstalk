@@ -451,6 +451,11 @@ def analyze(image_bytes: bytes, story: Story, page: StoryPage, hero_ref: bytes |
     response = _generate(DETECT_MODEL, contents,
                          types.GenerateContentConfig(response_mime_type="application/json"))
     raw = json.loads(response.text or "{}")
+    # Flash-Lite sometimes wraps the object in a list.
+    if isinstance(raw, list):
+        raw = next((item for item in raw if isinstance(item, dict)), {})
+    if not isinstance(raw, dict):
+        raise RuntimeError(f"The picture check returned something unreadable: {response.text[:200]!r}")
     found = {
         "faces": _boxes(raw.get("faces")),
         "focus": _boxes(raw.get("focus")),
