@@ -6,8 +6,9 @@ tracking, a quality loop, and text placement that is measured, not hoped for.
 
 ## Blocking right now
 
-- [ ] **Gemini prepaid credits are used up** (402 RESOURCE_EXHAUSTED on Nov 9).
-  Nothing real can be drawn until they're topped up in AI Studio.
+- [ ] **The Gemini key is on the free tier** (Nov 16: 429, "limit: 0" for
+  gemini-3.1-flash-lite-image). Image models have no free quota, so the key's
+  Google Cloud project needs billing (paid tier) before anything real is drawn.
 - [ ] **Draw the real scenes**: `python pregen.py` (both stories' character
   bibles and all 40 scenes, into the live database). Estimated ~$2-3 once.
   Until then the live site shows both stories as "coming soon".
@@ -48,6 +49,14 @@ tracking, a quality loop, and text placement that is measured, not hoped for.
 
 ## The book
 
+- Jack's opening follows the first homework's storyboard: "nothing left to
+  sell but Milky-White" (p1), "Five magic beans, said the old man. For one
+  cow." (p4), "Beans! Mother cried. And out the window they went." (p5, at
+  dusk, darker palette). The storyboard's 3 pages are spread over 5 here.
+- Prompts were developed by iterating with a model and by checking output
+  (`imagegen.py`), not in the OpenAI Playground: the app uses Gemini, not
+  OpenAI's image model.
+
 - **Template** (`template.py`): 20 slots, three layouts. Full-page art (11
   pages), split art/text (5), framed art with a text band (4). Both stories
   use the same slots, so the rhythm and the art shapes match.
@@ -70,9 +79,10 @@ tracking, a quality loop, and text placement that is measured, not hoped for.
 ## Speed
 
 - Pages load from stored thumbnails and stored PDFs; nothing is built on
-  request. Render's free plan still sleeps after 15 minutes idle, and the
-  first visit after that takes ~30-60 s. A paid instance (or an uptime ping)
-  is the only fix for that.
+  request. Render's free plan sleeps after 15 minutes idle; the first visit
+  after that took 34 s on Nov 16. `.github/workflows/keep-awake.yml` pings
+  `/healthz` every 10 minutes, but GitHub can delay scheduled runs, so a
+  paid instance is the only sure fix.
 
 ## Feedback (from the last assignment)
 

@@ -1,0 +1,13 @@
+# Render's free plan sleeps after 15 idle minutes, and the first visit after
+# that takes 30-60 s. A ping every 10 minutes keeps it awake. GitHub may delay
+# scheduled runs a little, so this is best effort.
+name: keep-awake
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - run: curl -fsS --max-time 90 https://beanstalk.allotify.dev/healthz
