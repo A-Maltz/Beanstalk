@@ -34,7 +34,7 @@ PAGE_MULTIPLE = int(os.environ.get("LULU_PAGE_MULTIPLE", "2"))
 SHIPPING_LEVELS = {
     "MAIL": "Standard mail (slowest, no tracking)",
     "PRIORITY_MAIL": "Priority mail",
-    "GROUND": "Ground (tracked)",
+    "GROUND_HD": "Ground, home delivery (tracked)",
     "EXPEDITED": "Expedited",
     "EXPRESS": "Express",
 }
@@ -113,7 +113,7 @@ def quote(page_count: int, address: dict, level: str) -> dict:
         # Rough figures for an 11 x 8.5 in 32-page color paperback, only for
         # trying the flow without a Lulu account.
         print_cost = 0.02 * page_count + 3.0
-        shipping = {"MAIL": 4.49, "PRIORITY_MAIL": 9.99, "GROUND": 7.99, "EXPEDITED": 16.99, "EXPRESS": 29.99}[level]
+        shipping = {"MAIL": 4.49, "PRIORITY_MAIL": 9.99, "GROUND_HD": 7.99, "EXPEDITED": 16.99, "EXPRESS": 29.99}[level]
         tax = round((print_cost + shipping) * 0.0, 2)
         return {"print": round(print_cost, 2), "shipping": shipping, "fees": 0.75, "tax": tax,
                 "total": round(print_cost + shipping + 0.75 + tax, 2), "currency": "USD", "offline": True,
