@@ -79,6 +79,13 @@ PROPORTIONS = (
     "Use natural, true-to-life body proportions for their age, with a "
     "normal-sized head in proportion to the body."
 )
+# Pages read like film stills, not posed portraits: the hero was smiling at
+# the camera on most of Dec 1's Jack book.
+ACTING = (
+    "Acting: like a film still, every character looks at what they are doing "
+    "or at whoever they are talking to, never at the camera, and their face "
+    "and body show the feeling of the moment. No posed smiles at the viewer."
+)
 NO_TEXT = (
     "Do not draw any text, letters, words, numbers, captions, signs, logos, "
     "speech bubbles or watermarks anywhere in the image."
@@ -369,7 +376,8 @@ def make_scene(story: Story, page: StoryPage, refs: dict[str, bytes]) -> bytes:
         f"{hero_line}\n"
         + (f"Other characters (draw each exactly as in their image, once):\n{_cast_lines(story, page.cast)}\n" if page.cast else "")
         + (f"{ref_lines}\n" if ref_lines else "")
-        + f"Light and palette: {page.light}\n"
+        + f"{ACTING}\n"
+        f"Light and palette: {page.light}\n"
         f"Composition: {slot.quiet_prompt} Make sure these are clearly visible: {', '.join(page.focus)}.\n"
         f"{_fill(slot.aspect)}\n{PROPORTIONS}\n{NO_TEXT}"
     )
@@ -458,27 +466,37 @@ def place_hero(scene: bytes, hero: bytes, photo: bytes, story: Story, page: Stor
                problems: list[str] | None = None, looks: dict | None = None) -> bytes:
     """Swap the stand-in child in a pre-drawn scene for this book's child.
     Both the stand-in's looks and the new child's are spelled out, so the
-    edit knows exactly what has to change."""
+    edit knows exactly what has to change.
+
+    The real photo is not sent (Dec 2): with it, faces turned photoreal and
+    copied the photo's smile at the camera. The hero sheet is the likeness;
+    the scene's stand-in is the acting (head turn, gaze, expression)."""
     slot = template.slot(page.number)
     fix = ""
     if problems:
         fix = "The last attempt had these problems; avoid them: " + "; ".join(problems) + "\n"
     must = f"The new child must have: {looks_text(looks)}. " if looks else ""
     prompt = (
-        "Image 1 is a finished page from a children's picture book. The child in it, wearing "
+        "Image 1 is a finished frame from a 3D animated picture book. The child in it, wearing "
         f"{story.costume}, is only a placeholder ({story.character('hero').description}). Replace that "
-        "child completely with the child in image 2, the character reference. Image 3 is a real photo of "
-        "that same child: use it for the face.\n"
+        "child with the child in image 2, the character sheet.\n"
+        "From image 2 take only who the child is: face shape, eyes, nose, hair color and hairstyle, "
+        "skin tone. Draw them exactly as on the sheet, the same on every page. Do NOT copy image 2's "
+        "pose, head angle, gaze or smile: image 2 is a reference portrait, not part of the scene.\n"
         f"{must}The placeholder's face, hair and features must not remain.\n"
-        f"Keep the pose, position, size in the frame, action and expression ({page.hero}), "
-        "and keep the costume.\n"
+        "From image 1 keep the acting exactly: the body pose, the turn of the head, where the eyes "
+        f"look, and the facial expression ({page.hero}); keep the position, size in the frame and "
+        "the costume. The child looks at what they are doing or at the other characters, not at "
+        "the camera.\n"
+        "Draw the face in the same stylized 3D animated way as the other characters in image 1 "
+        "(large expressive eyes, soft rounded features), not realistic.\n"
         "Change nothing else: every other character, the background, "
         "composition, camera, lighting and colors stay exactly as they are. "
         "The hero appears exactly once.\n"
-        f"{IDENTITY} {PROPORTIONS}\nArt style: {STYLE}\n{fix}"
+        f"Art style: {STYLE}\n{fix}"
         f"{_fill(slot.aspect)}\n{NO_TEXT}"
     )
-    return _draw(prompt, load_image(scene), load_image(hero), load_image(photo), aspect=slot.aspect)
+    return _draw(prompt, load_image(scene), load_image(hero), aspect=slot.aspect)
 
 
 def edit_page(page_bytes: bytes, hero: bytes, photo: bytes, aspect: str, instruction: str) -> bytes:
