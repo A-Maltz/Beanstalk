@@ -44,8 +44,8 @@ tracking, a quality loop, and text placement that is measured, not hoped for.
   `scenepack.py import`. The checker's false alarms (a hood hiding the hair,
   a hero it didn't see, a bean count) were checked by eye and loaded with
   `--force --only`.
-- [ ] Jack page 5 still shows 6 beans flying out the window (should be 5);
-  redraw it and load it with `scenepack.py import --only jack-05`.
+- [x] Jack page 5 showed 6 beans flying out the window; redrawn with 5 and
+  loaded (Dec 1).
 
 ## Printed books (Lulu sandbox)
 
