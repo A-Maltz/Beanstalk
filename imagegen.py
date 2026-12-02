@@ -364,7 +364,7 @@ def make_scene(story: Story, page: StoryPage, refs: dict[str, bytes]) -> bytes:
     return _draw(prompt, *images, aspect=slot.aspect)
 
 
-def make_hero(photo_bytes: bytes, story: Story) -> bytes:
+def make_hero(photo_bytes: bytes, story: Story, may_redraw=lambda: True) -> bytes:
     """The child from the photo as this story's hero: full body, in the
     costume, on plain gray. Every page copies this."""
     prompt = (
@@ -385,6 +385,9 @@ def make_hero(photo_bytes: bytes, story: Story) -> bytes:
         if best is None or busy < best[1]:
             best = (data, busy)
         if busy <= EDGE_LIMIT:
+            break
+        if not may_redraw():  # Over the book's budget: keep this one.
+            log.warning("hero has a busy edge (%.0f) but the budget is spent; keeping it", busy)
             break
         log.warning("hero has a busy edge (%.0f), probably a stitched-on strip; drawing it again", busy)
     return best[0]

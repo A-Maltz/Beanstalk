@@ -88,6 +88,12 @@ of it laptop-to-Neon transfer; ~1 s on Render).
   and every failed check adds another picture. At ~$0.039 per picture, retries
   decide whether we make money. The costs page shows the real average once
   real books exist.
+- **Hard cap per book (Dec 2): $0.90** (`BOOK_BUDGET_USD`), redraws and edits
+  included. The floor (hero + one draw and check per hero page; Jack $0.78,
+  Red $0.63) is reserved up front at the highest per-call cost seen; a retry,
+  a second hero or a redraw only runs if it still fits, otherwise the page
+  keeps its best picture. Tested in fake mode with 90% forced failures:
+  $0.886 against $0.90, every page done. Dec 1's book cost $1.05 before this.
 - Ways down, in order of size: fewer retries on pages where the hero is small
   (the check is strict); a cheaper analysis model; drawing at a lower
   resolution; caching the hero across books from the same photo.
@@ -164,4 +170,4 @@ of it laptop-to-Neon transfer; ~1 s on Render).
   images belong in object storage with only keys in the database.
 - No retention period yet for uploaded photos; users can delete a book (and
   its photo) themselves.
-- Redraws and edits aren't charged or capped yet.
+- Redraws and edits aren't charged; they come out of the book's $0.90 cap.

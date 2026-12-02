@@ -18,11 +18,12 @@ import asyncio
 import json
 import logging
 import os
+import threading
 import time
 from io import BytesIO
 
 from PIL import Image
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 import book
 import db
@@ -49,6 +50,41 @@ JPEG_QUALITY = 88
 THUMB_WIDTH = 360
 
 STAGES = ("hero", "pages", "binding", "done")
+
+# The most one book may spend on Gemini, redraws included. A book's floor
+# (hero + one draw and one check per hero page) is reserved up front; a
+# retry, a second hero or a redraw happens only if it still fits, otherwise
+# the page keeps its best picture. $0.90 is the generation cost in writeup.md.
+BOOK_BUDGET = float(os.environ.get("BOOK_BUDGET_USD", "0.90"))
+# Per call, the highest seen on Dec 1 (api_calls), rounded up.
+COST = {"hero": 0.0345, "describe": 0.0015, "page": 0.0355, "analysis": 0.0015}
+PAGE_TRY = COST["page"] + COST["analysis"]
+
+
+class Budget:
+    def __init__(self, reserved: float, first_try_reserved: bool):
+        self.spent = reserved  # Reserved or already spent, in dollars.
+        self.first_try_reserved = first_try_reserved
+        self._lock = threading.Lock()
+
+    @classmethod
+    def for_build(cls, story: Story) -> "Budget":
+        hero_pages = sum(1 for n in range(1, 21) if story.page(n).hero is not None)
+        return cls(COST["hero"] + COST["describe"] + hero_pages * PAGE_TRY, True)
+
+    @classmethod
+    def for_redraw(cls, book_id: str) -> "Budget":
+        with db.session() as s:
+            spent = s.scalar(select(func.coalesce(func.sum(db.ApiCall.cost_usd), 0))
+                             .where(db.ApiCall.book_id == book_id)) or 0
+        return cls(float(spent), False)
+
+    def allow(self, cost: float) -> bool:
+        with self._lock:
+            if self.spent + cost > BOOK_BUDGET + 1e-9:
+                return False
+            self.spent += cost
+            return True
 
 # Pre-drawn scenes, loaded from the database once per story.
 _scenes: dict[str, dict[int, tuple[bytes, dict]]] = {}
@@ -102,6 +138,13 @@ def _page(book_id: str, number: int, **fields) -> None:
         s.commit()
 
 
+def _keep_page(book_id: str, number: int, message: str) -> None:
+    with db.session() as s:
+        page = s.scalar(select(db.PageArt).where(db.PageArt.book_id == book_id, db.PageArt.number == number))
+        page.status, page.error = ("done" if page.data else "error"), message
+        s.commit()
+
+
 async def _db(fn, *args, **kwargs):
     return await asyncio.to_thread(fn, *args, **kwargs)
 
@@ -112,7 +155,8 @@ async def _db(fn, *args, **kwargs):
 class Job:
     """What every page of one book is drawn from, loaded once."""
 
-    def __init__(self, row: db.Book):
+    def __init__(self, row: db.Book, budget: Budget):
+        self.budget = budget
         self.book_id = row.id
         self.user_id = row.user_id
         self.story: Story = STORIES[row.story]
@@ -175,6 +219,15 @@ async def draw_page(job: Job, number: int, delay: float = 0, instruction: str | 
         for attempt in range(1, limit + 1):
             if best is not None and time.perf_counter() - started > PAGE_BUDGET:
                 log.info("book=%s p%s out of time after %s tries; keeping the best", job.book_id, number, attempts)
+                break
+            reserved = attempt == 1 and job.budget.first_try_reserved
+            if not reserved and not job.budget.allow(PAGE_TRY):
+                log.info("book=%s p%s budget of $%.2f reached after %s tries", job.book_id, number,
+                         BOOK_BUDGET, attempts)
+                if best is None:  # A redraw with no budget left: keep the page as it was.
+                    await _db(_keep_page, job.book_id, number,
+                              "This book has used its drawing budget, so this page can't be redrawn.")
+                    return
                 break
             attempts = attempt
             fields = {"started_at": db.now()} if attempt == 1 else {}
@@ -242,10 +295,12 @@ async def build(book_id: str) -> None:
         wallet.refund_book(user_id, book_id, "scenes not ready")
         return
 
+    budget = Budget.for_build(story)
     await _db(_book, book_id, stage="hero", reference_status="drawing")
     imagegen.CALL_CONTEXT.set({"book_id": book_id, "user_id": user_id, "purpose": "reference", "page": None})
     try:
-        hero = jpeg(await asyncio.to_thread(imagegen.make_hero, photo, story))
+        hero = jpeg(await asyncio.to_thread(imagegen.make_hero, photo, story,
+                                            lambda: budget.allow(COST["hero"])))
     except Exception as exc:
         log.warning("book=%s hero failed: %s", book_id, exc)
         await _db(_fail, book_id, f"We couldn't draw the hero from this photo: {exc}")
@@ -262,18 +317,19 @@ async def build(book_id: str) -> None:
     log.info("book=%s hero drawn in %.1fs", book_id, time.perf_counter() - started)
 
     with db.session() as s:
-        job = Job(s.get(db.Book, book_id))
+        job = Job(s.get(db.Book, book_id), budget)
     await asyncio.gather(*(draw_page(job, n, delay=i * STAGGER) for i, n in enumerate(range(1, 21))))
     await bind(book_id)
     seconds = time.perf_counter() - started
-    log.info("book=%s finished in %.1fs", book_id, seconds)
+    log.info("book=%s finished in %.1fs (at most $%.3f of $%.2f)", book_id, seconds, budget.spent, BOOK_BUDGET)
     db.record("book_ready", user_id=user_id, book_id=book_id, detail=f"{seconds:.0f}s")
 
 
 async def redraw(book_id: str, number: int, instruction: str | None = None) -> None:
     """Redraw (or edit) one page of a finished book, then rebind the PDF."""
+    budget = await _db(Budget.for_redraw, book_id)
     with db.session() as s:
-        job = Job(s.get(db.Book, book_id))
+        job = Job(s.get(db.Book, book_id), budget)
     await draw_page(job, number, instruction=instruction)
     await bind(book_id)
 
