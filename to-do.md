@@ -34,7 +34,7 @@ tracking, a quality loop, and text placement that is measured, not hoped for.
   measured (plain gray: 8-16; that one: 53) and it is drawn again if busy.
 - Binding the PDF took 4.5 s, 4 of them reportlab ASCII85-encoding images in
   pure Python. Turned off: 0.3 s, and the file is smaller.
-- A page no longer starts a new try after 28 s if it already has a picture
+- A page no longer starts a new try after 22 s (was 28 s until Dec 1) if it already has a picture
   (`PAGE_BUDGET_SECONDS`), so three slow tries can't push a book past a
   minute.
 - Style drifted between pages: some read as 3D animated, others as painted
@@ -46,6 +46,21 @@ tracking, a quality loop, and text placement that is measured, not hoped for.
   `--force --only`.
 - [x] Jack page 5 showed 6 beans flying out the window; redrawn with 5 and
   loaded (Dec 1).
+
+### First book in the 3D style (Dec 1)
+
+`samples/JackAndTheBeanstalk.pdf`, made locally against the live database:
+76 s and $1.05 (60 calls). Hero 16 s, pages 47 s, binding 12 s (nearly all
+of it laptop-to-Neon transfer; ~1 s on Render).
+- Pages 2, 6 and 12 were redrawn for a "flat band" that is really a strong
+  straight edge in their approved scenes. A page now inherits its scene's
+  band verdict unless it scores clearly worse (`_inherited_band`); on this
+  book that removes all three false failures and keeps page 16's real one.
+- Second tries started as late as 27 s; the page budget is now 22 s.
+- [ ] The hero picture has blurred bands at its top and bottom edges
+  (AI Studio-style smear). It shows on the cover and About Me. The side
+  check doesn't see it; top/bottom need their own check.
+- [ ] `samples/LittleRedRidingHood.pdf` is still the old painted style.
 
 ## Printed books (Lulu sandbox)
 

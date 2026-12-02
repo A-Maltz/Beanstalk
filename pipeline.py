@@ -36,9 +36,10 @@ log = logging.getLogger("beanstalk.pipeline")
 
 MAX_GENERATIONS = 3
 # No new try starts on a page after this many seconds if it already has a
-# picture: one try is ~13s, so the book stays under a minute (hero ~15s +
-# pages <=~40s + binding <1s) even when a page needs all three.
-PAGE_BUDGET = float(os.environ.get("PAGE_BUDGET_SECONDS", "28"))
+# picture. A try (draw + check) takes 13-20s, so a page ends by ~40s at the
+# latest and the book stays under a minute (hero ~16s + pages + binding ~1s).
+# At 28s, Dec 1's book started second tries at 27s and its pages took 47s.
+PAGE_BUDGET = float(os.environ.get("PAGE_BUDGET_SECONDS", "22"))
 # Image calls in flight at once, across all books. All 20 pages of one book
 # run in parallel by default; lower it if Gemini starts rate limiting.
 PARALLEL = int(os.environ.get("MAX_PARALLEL_IMAGES", "20"))
@@ -131,6 +132,24 @@ def _label(job: Job, number: int, purpose: str, attempt: int = 1) -> None:
                                "purpose": purpose, "attempt": attempt})
 
 
+BAND = "flat empty band"
+BAND_SLACK = 2.0
+
+
+def _inherited_band(found: dict, scene_found: dict) -> None:
+    """Some approved scenes score as banded because of a strong straight edge
+    (a door lintel, a table in a dark room); they were checked by eye when
+    loaded. A page drawn from one inherits the edge, so it doesn't fail for
+    it unless it scores clearly worse than the scene did."""
+    scene_seam = scene_found.get("seam", 0)
+    if scene_seam <= imagegen.SEAM_LIMIT or found.get("seam", 0) > scene_seam + BAND_SLACK:
+        return
+    kept = [p for p in found.get("problems", []) if BAND not in p]
+    if len(kept) < len(found.get("problems", [])):
+        found["problems"] = kept
+        found["score"] = found.get("score", 0) + 4
+
+
 async def draw_page(job: Job, number: int, delay: float = 0, instruction: str | None = None) -> None:
     """Draw, check, and if needed redraw one page; then lay out its words
     and save it. With an instruction, it's an edit of the current picture
@@ -182,6 +201,7 @@ async def draw_page(job: Job, number: int, delay: float = 0, instruction: str | 
                 log.warning("book=%s p%s analysis failed: %s", job.book_id, number, exc)
                 found = {"faces": [], "focus": [], "hero": [], "problems": ["couldn't be checked"],
                          "score": -50, "likeness": 0}
+            _inherited_band(found, scene_found)
             if best is None or found["score"] > best[1]["score"]:
                 best = (data, found, attempt)
             if not found["problems"]:
