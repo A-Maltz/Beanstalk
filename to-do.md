@@ -37,9 +37,15 @@ tracking, a quality loop, and text placement that is measured, not hoped for.
 - A page no longer starts a new try after 28 s if it already has a picture
   (`PAGE_BUDGET_SECONDS`), so three slow tries can't push a book past a
   minute.
-- Style drifts between pages: some read as 3D animated, others as painted
-  storybook. The style line names both; pick one and redraw the scenes if it
-  matters for the grade.
+- Style drifted between pages: some read as 3D animated, others as painted
+  storybook. Fixed (Dec 1): the style is now only "modern 3D animated
+  feature", both character bibles were redrawn from it, and all 40 scenes
+  were redrawn by hand in AI Studio against those sheets and loaded with
+  `scenepack.py import`. The checker's false alarms (a hood hiding the hair,
+  a hero it didn't see, a bean count) were checked by eye and loaded with
+  `--force --only`.
+- [ ] Jack page 5 still shows 6 beans flying out the window (should be 5);
+  redraw it and load it with `scenepack.py import --only jack-05`.
 
 ## Printed books (Lulu sandbox)
 

@@ -21,10 +21,17 @@ from dataclasses import dataclass, field
 # style, so pre-drawn scenes and per-book edits match.
 # The course's style line, word for word, then a few words that hold the
 # palette and backgrounds steady. Same text in every call.
+# One look for every picture, characters and backgrounds alike. "Painterly
+# backgrounds" and "illustration" pulled the scenes toward a painted 2D
+# storybook while the characters came out 3D (Nov 16), so the line now says
+# render, and says what not to do.
 STYLE = (
     "Modern 3D animated feature: rounded forms, large expressive eyes, soft "
-    "rim light. Soft global illumination, rich but soft colors, detailed "
-    "painterly backgrounds."
+    "rim light. A still frame from a modern 3D animated feature film, rendered "
+    "in 3D (CGI) with soft global illumination and rich but soft colors. The "
+    "backgrounds are rendered 3D sets in the same style as the characters. "
+    "Not a painting or a 2D illustration: no brush strokes, no painted or "
+    "watercolor texture, no outlines."
 )
 
 PRONOUNS = {
@@ -39,6 +46,9 @@ class Character:
     key: str
     name: str
     description: str
+    # How the bible picture is posed, when the person default (full body,
+    # body proportions for their age) doesn't fit, e.g. an object.
+    pose: str = ""
 
 
 @dataclass(frozen=True)
@@ -89,7 +99,14 @@ JACK = Story(
         Character("giant", "the giant", "an enormous, lumbering giant with a bushy red beard, a big round nose, a leather vest and huge boots; grumpy and silly rather than frightening"),
         Character("wife", "the giant's wife", "a very tall, kind-faced giantess with grey hair in a bun, a blue dress and a white apron"),
         Character("hen", "the hen", "a plump, glossy brown hen with a red comb"),
-        Character("harp", "the golden harp", "a small golden harp carved with a woman's smiling face at the top"),
+        # "A woman's face" plus the default full-body pose made the model draw
+        # a woman's body and the safety filter blocked it (Nov 17); it's an
+        # object with a carved face, said plainly.
+        Character("harp", "the golden harp",
+                  "a small magical golden harp, a musical instrument with shining strings; the top of its "
+                  "curved frame is carved into a cheerful little face with rosy cheeks, like a ship's figurehead",
+                  pose="The harp alone, an object (no body, arms or legs), standing upright on its base in "
+                       "three-quarter view, evenly lit, on a plain light-gray background."),
     ),
     pages=(
         StoryPage(1, "Long ago, {name} and {their} mother had nothing left to sell but Milky-White.",

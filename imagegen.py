@@ -323,9 +323,11 @@ def make_character(story: Story, key: str, hero_bytes: bytes | None = None) -> b
         f"Character design sheet for a {story.title} picture book: "
         f"{character.description}.\n"
         f"Art style: {STYLE}\n"
-        "Pose: full body from head to feet, standing, three-quarter view, "
-        "friendly, evenly lit, on a plain light-gray background. One character "
-        f"only. {PROPORTIONS}\n{NO_TEXT}"
+        + (f"Pose: {character.pose} One character only.\n" if character.pose else
+           "Pose: full body from head to feet, standing, three-quarter view, "
+           "friendly, evenly lit, on a plain light-gray background. One character "
+           f"only. {PROPORTIONS}\n")
+        + NO_TEXT
     )
     images = [load_image(hero_bytes)] if hero_bytes else []
     if images:
@@ -349,7 +351,7 @@ def make_scene(story: Story, page: StoryPage, refs: dict[str, bytes]) -> bytes:
         if page.hero else "The hero is not in this picture."
     )
     prompt = (
-        f"Illustration for page {page.number} of a children's picture book of {story.title}.\n"
+        f"A still frame for page {page.number} of a 3D animated {story.title} picture book.\n"
         f"Art style: {STYLE}\n"
         f"Scene: {page.scene}\n"
         f"{hero_line}\n"
