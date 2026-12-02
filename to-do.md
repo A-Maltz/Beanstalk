@@ -49,7 +49,7 @@ tracking, a quality loop, and text placement that is measured, not hoped for.
 
 ### First book in the 3D style (Dec 1)
 
-`samples/JackAndTheBeanstalk.pdf`, made locally against the live database:
+`samples/JackAndTheBeanstalk.pdf` (Max, he/him), made locally against the live database:
 76 s and $1.05 (60 calls). Hero 16 s, pages 47 s, binding 12 s (nearly all
 of it laptop-to-Neon transfer; ~1 s on Render).
 - Pages 2, 6 and 12 were redrawn for a "flat band" that is really a strong
@@ -60,7 +60,12 @@ of it laptop-to-Neon transfer; ~1 s on Render).
 - [ ] The hero picture has blurred bands at its top and bottom edges
   (AI Studio-style smear). It shows on the cover and About Me. The side
   check doesn't see it; top/bottom need their own check.
-- [ ] `samples/LittleRedRidingHood.pdf` is still the old painted style.
+- [x] `samples/LittleRedRidingHood.pdf` remade in the 3D style (Dec 2): 65 s
+  locally (10 s of it binding over the laptop link), $0.83 of the $0.90 cap.
+  Both samples star Max (he/him), the boy in the test photo; they are the
+  books used for the survey and the AI personas.
+- The hero's blurred top/bottom strip is in the model's own output (the
+  picture came back the right shape, so it isn't our padding).
 
 ## Printed books (Lulu sandbox)
 
