@@ -57,7 +57,7 @@ STAGES = ("hero", "pages", "binding", "done")
 # the page keeps its best picture. $0.90 is the generation cost in writeup.md.
 BOOK_BUDGET = float(os.environ.get("BOOK_BUDGET_USD", "0.90"))
 # Per call, the highest seen on Dec 1 (api_calls), rounded up.
-COST = {"hero": 0.0345, "describe": 0.0015, "page": 0.0355, "analysis": 0.0015}
+COST = {"hero": imagegen.IMAGE_COST, "describe": 0.0015, "page": imagegen.IMAGE_COST, "analysis": 0.0015}
 PAGE_TRY = COST["page"] + COST["analysis"]
 
 
@@ -296,6 +296,7 @@ async def build(book_id: str) -> None:
         return
 
     budget = Budget.for_build(story)
+    imagegen.SPEND_GATE.set(budget.allow)  # Copied into every page task below.
     await _db(_book, book_id, stage="hero", reference_status="drawing")
     imagegen.CALL_CONTEXT.set({"book_id": book_id, "user_id": user_id, "purpose": "reference", "page": None})
     try:
@@ -328,6 +329,7 @@ async def build(book_id: str) -> None:
 async def redraw(book_id: str, number: int, instruction: str | None = None) -> None:
     """Redraw (or edit) one page of a finished book, then rebind the PDF."""
     budget = await _db(Budget.for_redraw, book_id)
+    imagegen.SPEND_GATE.set(budget.allow)
     with db.session() as s:
         job = Job(s.get(db.Book, book_id), budget)
     await draw_page(job, number, instruction=instruction)

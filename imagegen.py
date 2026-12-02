@@ -111,6 +111,15 @@ _client: genai.Client | None = None
 # belongs to; asyncio.to_thread copies context variables into the worker
 # thread, so parallel pages keep their own labels.
 CALL_CONTEXT: contextvars.ContextVar[dict] = contextvars.ContextVar("CALL_CONTEXT", default={})
+# Set by the pipeline to the book's budget: asked before any extra picture
+# this module draws on its own (the second try in _draw). None: no limit.
+SPEND_GATE: contextvars.ContextVar[Callable[[float], bool] | None] = contextvars.ContextVar("SPEND_GATE", default=None)
+IMAGE_COST = 0.0355  # Highest per-picture cost seen (Dec 1), rounded up.
+
+
+def _may_spend(cost: float) -> bool:
+    gate = SPEND_GATE.get()
+    return gate is None or gate(cost)
 CALL_LOG: Callable[[dict], None] | None = None
 
 # What a fake call is logged as using, so cost pages have realistic numbers.
@@ -306,6 +315,9 @@ def _draw(prompt: str, *images: Image.Image, aspect: str) -> bytes:
         if best_bad is None or bad < best_bad:
             best, best_bad = trimmed, bad
         if bad == 0:
+            break
+        if not _may_spend(IMAGE_COST):
+            log.warning("picture has bars or the wrong shape, but the book's budget is spent; keeping it")
             break
     out = BytesIO()
     _fit(best, aspect).save(out, "PNG")
