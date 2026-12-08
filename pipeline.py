@@ -244,7 +244,7 @@ async def draw_page(job: Job, number: int, delay: float = 0, instruction: str | 
                                                        job.story, page, problems, job.looks)
             except Exception as exc:
                 log.warning("book=%s p%s attempt %s draw failed: %s", job.book_id, number, attempt, exc)
-                problems = [f"the last attempt failed: {exc}"]
+                problems = []  # The error is logged above; it means nothing to the picture model.
                 continue
             await _db(_page, job.book_id, number, status="checking")
             _label(job, number, "analysis", attempt)
@@ -304,7 +304,7 @@ async def build(book_id: str) -> None:
                                             lambda: budget.allow(COST["hero"])))
     except Exception as exc:
         log.warning("book=%s hero failed: %s", book_id, exc)
-        await _db(_fail, book_id, f"We couldn't draw the hero from this photo: {exc}")
+        await _db(_fail, book_id, _customer_message(exc))
         wallet.refund_book(user_id, book_id, "the hero couldn't be drawn")
         db.record("book_failed", user_id=user_id, book_id=book_id, detail=str(exc))
         return
@@ -349,6 +349,16 @@ async def bind(book_id: str) -> None:
     await _db(_book, book_id, pdf=pdf, stage="done", status="ready", finished_at=db.now())
     if pdf:
         log.info("book=%s PDF bound in %.1fs, %.1f MB", book_id, time.perf_counter() - started, len(pdf) / 1e6)
+
+
+def _customer_message(exc: Exception) -> str:
+    """What the customer reads when the hero can't be drawn. The raw error goes to the log only."""
+    text = str(exc)
+    if any(k in text for k in ("RESOURCE_EXHAUSTED", "402", "429", "503", "UNAVAILABLE", "quota")):
+        return ("Our picture service is busy or unavailable right now, so we couldn't make your book. "
+                "Your $0.99 has been returned to your wallet. Please try again later.")
+    return ("We couldn't draw your child from this photo. Your $0.99 has been returned to your wallet. "
+            "Please try a clear, well-lit photo of one child facing the camera.")
 
 
 def _fail(book_id: str, message: str) -> None:
