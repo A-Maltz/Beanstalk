@@ -99,7 +99,7 @@ Answer in JSON:
 - "name_reason": if false, a short reason a parent would understand.
 - "details_ok": true if every other field is fine to print in a book for young children. false for profanity, insults about anyone, sexual content, violence or threats, hate, drugs, or personal data that shouldn't be printed (a home address, phone number, school name with class, or password).
 - "details_reason": if false, which field and why, briefly.
-Empty fields are fine: everything except the name is optional. Be fair: ordinary kid things ("loves zombies", "scared of the dark", "hates broccoli") are fine."""
+Empty fields are fine: everything except the name is optional. Any age is fine, adults included: the hero can be a grown-up (a gift for a parent, a teacher, a friend), so never reject a field because of the age or because the person isn't a young child. Be fair: ordinary kid things ("loves zombies", "scared of the dark", "hates broccoli") are fine."""
 
 
 def _model(about: dict) -> str | None:
