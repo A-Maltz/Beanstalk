@@ -216,11 +216,20 @@ async def draw_page(job: Job, number: int, delay: float = 0, instruction: str | 
                     db.PageArt.book_id == job.book_id, db.PageArt.number == number))
         best, problems, attempts = None, None, 0
         limit = 1 if instruction else MAX_GENERATIONS
+        # A picture drawn (and paid for) before a restart, saved but not yet
+        # checked: check that instead of drawing again (see recover).
+        saved = None
+        if not instruction:
+            with db.session() as s:
+                row = s.scalar(select(db.PageArt).where(
+                    db.PageArt.book_id == job.book_id, db.PageArt.number == number))
+                if row.status == "saved" and row.data:
+                    saved = row.data
         for attempt in range(1, limit + 1):
             if best is not None and time.perf_counter() - started > PAGE_BUDGET:
                 log.info("book=%s p%s out of time after %s tries; keeping the best", job.book_id, number, attempts)
                 break
-            reserved = attempt == 1 and job.budget.first_try_reserved
+            reserved = attempt == 1 and (job.budget.first_try_reserved or saved is not None)
             if not reserved and not job.budget.allow(PAGE_TRY):
                 log.info("book=%s p%s budget of $%.2f reached after %s tries", job.book_id, number,
                          BOOK_BUDGET, attempts)
@@ -232,20 +241,29 @@ async def draw_page(job: Job, number: int, delay: float = 0, instruction: str | 
             attempts = attempt
             fields = {"started_at": db.now()} if attempt == 1 else {}
             await _db(_page, job.book_id, number, status="drawing", attempts=attempt, error="", **fields)
-            try:
-                async with _slots:
-                    if instruction:
-                        _label(job, number, "edit", attempt)
-                        data = await asyncio.to_thread(imagegen.edit_page, current, job.hero, job.photo,
-                                                       slot.aspect, instruction)
-                    else:
-                        _label(job, number, "page", attempt)
-                        data = await asyncio.to_thread(imagegen.place_hero, scene_image, job.hero, job.photo,
-                                                       job.story, page, problems, job.looks)
-            except Exception as exc:
-                log.warning("book=%s p%s attempt %s draw failed: %s", job.book_id, number, attempt, exc)
-                problems = []  # The error is logged above; it means nothing to the picture model.
-                continue
+            if attempt == 1 and saved is not None:
+                data = saved
+                log.info("book=%s p%s reusing the picture saved before the restart", job.book_id, number)
+            else:
+                try:
+                    async with _slots:
+                        if instruction:
+                            _label(job, number, "edit", attempt)
+                            data = await asyncio.to_thread(imagegen.edit_page, current, job.hero, job.photo,
+                                                           slot.aspect, instruction)
+                        else:
+                            _label(job, number, "page", attempt)
+                            data = await asyncio.to_thread(imagegen.place_hero, scene_image, job.hero, job.photo,
+                                                           job.story, page, problems, job.looks)
+                except Exception as exc:
+                    log.warning("book=%s p%s attempt %s draw failed: %s", job.book_id, number, attempt, exc)
+                    problems = []  # The error is logged above; it means nothing to the picture model.
+                    continue
+                data = jpeg(data)
+                # Saved the moment it's paid for, so a restart doesn't lose it.
+                # An edit isn't: until it's checked, the page keeps its picture.
+                if not instruction:
+                    await _db(_page, job.book_id, number, data=data)
             await _db(_page, job.book_id, number, status="checking")
             _label(job, number, "analysis", attempt)
             try:
@@ -407,8 +425,8 @@ def recover() -> dict[str, list[int]]:
             elif resumes < MAX_RESUMES:  # With no pages left, it only needs binding.
                 row.stage, row.pdf = "pages", None
                 to_resume[row.id] = sorted(p.number for p in unfinished)
-                for page in unfinished:
-                    page.status, page.error = "pending", ""
+                for page in unfinished:  # "saved": drawn and paid for, only the check is left.
+                    page.status, page.error = ("saved" if page.data else "pending"), ""
                 continue
             else:
                 row.status, row.stage = "ready", "done"

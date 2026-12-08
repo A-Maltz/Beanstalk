@@ -68,12 +68,18 @@ FIT_TOLERANCE = 0.12
 SEAM_LIMIT = 5.0
 
 IDENTITY = (
-    "Keep the child's real facial identity so family would instantly "
+    "Keep the person's real facial identity so family would instantly "
     "recognize them: the same face shape and jawline, eye shape, spacing and "
     "color, eyebrow shape, nose shape and width, lip shape, ears, hairline, "
     "exact hairstyle and hair color, skin tone, and any glasses, freckles or "
     "moles. Stylize the rendering, not the features: do not swap in a "
     "generic cartoon face, and do not beautify, slim, or change their age."
+)
+# Dec 8: a 22-year-old came out as a boy with his stubble, jaw and brow gone,
+# and looked like no one; on the pages, somewhere in between.
+KEEP_AGE = (
+    "Keep the person's real age: do not make them younger or older. A grown-up stays a grown-up, "
+    "with their adult face, facial hair, jawline, brow and adult build; a child stays a child."
 )
 PROPORTIONS = (
     "Use natural, true-to-life body proportions for their age, with a "
@@ -403,8 +409,9 @@ def make_hero(photo_bytes: bytes, story: Story, may_redraw=lambda: True) -> byte
     """The child from the photo as this story's hero: full body, in the
     costume, on plain gray. Every page copies this."""
     prompt = (
-        f"Create a character reference image of the child in this photo as the "
+        f"Create a character reference image of the person in this photo as the "
         f"hero of a {story.title} picture book.\n"
+        f"{KEEP_AGE}\n"
         f"Art style: {STYLE}\n"
         f"Identity: {IDENTITY}\n"
         f"Clothes: {story.costume}.\n"
@@ -531,7 +538,9 @@ def place_hero(scene: bytes, hero: bytes, photo: bytes, story: Story, page: Stor
     prompt = (
         "Image 1 is a finished frame from a 3D animated picture book. The child in it, wearing "
         f"{story.costume}, is only a placeholder ({story.character('hero').description}). Replace that "
-        "child with the child in image 2, the character sheet.\n"
+        "child with the person in image 2, the character sheet.\n"
+        f"{KEEP_AGE} Draw the hero at the age, height and build shown on the sheet, even though the "
+        "placeholder is a child.\n"
         "From image 2 take only who the child is: face shape, eyes, nose, hair color and hairstyle, "
         "skin tone. Draw them exactly as on the sheet, the same on every page. "
         + ("Image 3 is a close-up of the same child's face: match its features closely so the child "
@@ -689,10 +698,10 @@ def _verdict(found: dict, page: StoryPage, check_likeness: bool) -> dict:
                         "paint one continuous scene that fills the whole frame")
     if page.hero:
         n = len(found["hero"])
-        if n != 1:
+        if n > 1 or (n == 0 and not page.face_hidden):
             problems.append("the hero is missing" if n == 0 else f"the hero appears {n} times")
         wrong = [k.replace("_", " ") for k in found.get("mismatch", []) if k in MUST_MATCH]
-        if check_likeness and n and wrong:
+        if check_likeness and n and wrong and not page.face_hidden:
             problems.append(f"the hero's {', '.join(wrong)} don't match the child in the reference")
     if found["lettering"]:
         problems.append("there is lettering drawn in the picture")
@@ -700,5 +709,5 @@ def _verdict(found: dict, page: StoryPage, check_likeness: bool) -> dict:
         problems.append(f"it shows {found['count']} {page.count[0]}, the story says {page.count[1]}")
     problems += found["defects"]
     found["problems"] = problems
-    found["score"] = (found["likeness"] if page.hero else 5) * 2 - 4 * len(problems)
+    found["score"] = (found["likeness"] if page.hero and not page.face_hidden else 5) * 2 - 4 * len(problems)
     return found

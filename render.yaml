@@ -41,4 +41,8 @@ services:
         value: "10"
       # Image calls in flight at once (all 20 pages of a book by default).
       - key: MAX_PARALLEL_IMAGES
-        value: "10"
+        value: "8"
+      # glibc gives every thread its own memory arena; with a dozen image
+      # threads that bloats far past what Python uses, on a 512 MB instance.
+      - key: MALLOC_ARENA_MAX
+        value: "2"
