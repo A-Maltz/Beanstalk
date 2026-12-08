@@ -4,6 +4,7 @@ import os
 import secrets
 import time
 import uuid
+from zoneinfo import ZoneInfo
 from datetime import timedelta
 from io import BytesIO
 from urllib.parse import quote
@@ -17,7 +18,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import select
+from sqlalchemy import func, select
 from starlette.middleware.sessions import SessionMiddleware
 
 import db
@@ -52,7 +53,8 @@ logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
 async def lifespan(_app: FastAPI):
     db.init()
     imagegen.CALL_LOG = db.record_call
-    pipeline.recover()
+    for book_id, numbers in pipeline.recover().items():
+        _spawn(pipeline.resume(book_id, numbers))
     log.info("Started: database=%s fake_images=%s", db.DATABASE_URL.split("://")[0], imagegen.FAKE_IMAGES)
     yield
 
@@ -99,6 +101,8 @@ oauth.register(
 # Books one user may start per day, on top of the $0.99 each costs: a cap
 # on how fast one account can spend Gemini money.
 BOOKS_PER_DAY = int(os.environ.get("BOOKS_PER_DAY", "10"))
+# Times on the My books shelf are shown in the shop's time zone (Render runs in UTC).
+SHOP_TZ = ZoneInfo(os.environ.get("SHOP_TIMEZONE", "America/New_York"))
 
 
 def _safe_next(target: str) -> str:
@@ -260,21 +264,31 @@ def _shelf(user_id: int) -> list[dict]:
     with db.session() as s:
         rows = s.execute(
             select(db.Book.id, db.Book.about, db.Book.story, db.Book.status, db.Book.created_at,
-                   db.Book.pdf.is_not(None))
+                   db.Book.pdf.is_not(None), db.Book.reference_data.is_not(None))
             .where(db.Book.user_id == user_id).order_by(db.Book.created_at.desc())
         ).all()
+        problems = dict(s.execute(
+            select(db.PageArt.book_id, func.count()).where(
+                db.PageArt.book_id.in_([r[0] for r in rows]),
+                (db.PageArt.status == "error") | (db.PageArt.data.is_(None)))
+            .group_by(db.PageArt.book_id)
+        ).all())
         firsts = dict(s.execute(
             select(db.PageArt.book_id, db.PageArt.finished_at).where(
                 db.PageArt.book_id.in_([r[0] for r in rows]), db.PageArt.number == 1,
                 db.PageArt.thumb.is_not(None))
         ).all())
     shelf = []
-    for book_id, about, story, status, created, has_pdf in rows:
+    for book_id, about, story, status, created, has_pdf, has_hero in rows:
+        local = created.astimezone(SHOP_TZ)
         shelf.append({
             "id": book_id,
+            "code": book_id[:6].upper(),
             "name": about.get("name", ""),
             "story": STORIES[story].title if story in STORIES else "An older book",
-            "created": f"{created:%b} {created.day}",
+            "created": f"{local:%b} {local.day}, {local:%I:%M %p}".replace(" 0", " "),
+            "missing": problems.get(book_id, 0) if status == "ready" else 0,
+            "hero": f"/book/{book_id}/reference" if has_hero else None,
             "status": status,
             "pdf": has_pdf,
             "thumb": f"/book/{book_id}/thumb/1?v={_stamp(firsts[book_id])}" if book_id in firsts else None,
@@ -500,6 +514,9 @@ def show_book(request: Request, book_id: str):
             "has_pdf": row.pdf is not None,
             "pdf_mb": round(len(row.pdf) / 1e6, 1) if row.pdf else 0,
             "edit_max": EDIT_MAX,
+            "failed": [p["number"] for p in pages if p["error"] and not p["image"]],
+            "code": book_id[:6].upper(),
+            "created": (lambda t: f"{t:%b} {t.day}, {t:%I:%M %p}".replace(" 0", " "))(row.created_at.astimezone(SHOP_TZ)),
             "copyright": book.copyright_lines(STORIES[row.story], row.about, row.created_at),
             "refunded": wallet.book_refunded(s, book_id),
             "msg": request.query_params.get("msg", ""),
@@ -539,16 +556,18 @@ def book_reference(request: Request, book_id: str):
         return _image_response(row.reference_data)
 
 
-def _start_change(request: Request, book_id: str, number: int) -> None:
-    if not 1 <= number <= 20:
+def _start_change(request: Request, book_id: str, numbers: int | list[int]) -> None:
+    numbers = [numbers] if isinstance(numbers, int) else numbers
+    if not numbers or not all(1 <= n <= 20 for n in numbers):
         raise HTTPException(404, "No such page.")
     with db.session() as s:
         row = _owned(s, book_id, ui.user_id(request))
         if row.status != "ready" or not row.reference_data:
             raise HTTPException(409, "This book is busy. Wait for it to finish, then try again.")
         row.status, row.stage, row.pdf = "generating", "pages", None
-        page = next(p for p in row.pages if p.number == number)
-        page.status, page.error = "pending", ""
+        for page in row.pages:
+            if page.number in numbers:
+                page.status, page.error = "pending", ""
         s.commit()
 
 
@@ -559,6 +578,23 @@ async def redo_page(request: Request, book_id: str, number: int):
     log.info("book=%s page=%s redraw", book_id, number)
     db.record("redraw", user_id=ui.user_id(request), book_id=book_id, detail=f"page {number}")
     _spawn(pipeline.redraw(book_id, number))
+    return RedirectResponse(f"/book/{book_id}", status_code=303)
+
+
+@app.post("/book/{book_id}/redo")
+async def redo_pages(request: Request, book_id: str):
+    """Redraw the ticked pages together (each up to 3 checked tries), then rebind once."""
+    form = await request.form()
+    with db.session() as s:
+        story = STORIES[_owned(s, book_id, ui.user_id(request)).story]
+    numbers = sorted({int(v) for v in form.getlist("page") if str(v).isdigit()})
+    numbers = [n for n in numbers if 1 <= n <= 20 and story.page(n).hero is not None]
+    if not numbers:
+        return RedirectResponse(f"/book/{book_id}?msg=none#redraw", status_code=303)
+    _start_change(request, book_id, numbers)
+    log.info("book=%s pages=%s redraw", book_id, numbers)
+    db.record("redraw", user_id=ui.user_id(request), book_id=book_id, detail=f"pages {numbers}")
+    _spawn(pipeline.redraw(book_id, numbers))
     return RedirectResponse(f"/book/{book_id}", status_code=303)
 
 

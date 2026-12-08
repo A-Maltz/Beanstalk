@@ -12,13 +12,16 @@
             {% for b in my_books %}
             <li>
                 <a href="/book/{{ b.id }}">
-                    <div class="shelf-art">
-                        {% if b.thumb %}<img src="{{ b.thumb }}" alt="" loading="lazy">{% elif b.status == "generating" %}🌱{% else %}📖{% endif %}
+                    <div class="shelf-art" style="position:relative">
+                        {% if b.thumb %}<img src="{{ b.thumb }}" alt="" loading="lazy">{% elif b.hero %}<img src="{{ b.hero }}" alt="" loading="lazy" style="object-fit:contain;background:#ddd">{% elif b.status == "generating" %}🌱{% else %}📖{% endif %}
+                        {% if b.hero and b.thumb %}<img src="{{ b.hero }}" alt="" loading="lazy" title="The hero of this book" style="position:absolute;right:6px;bottom:6px;width:34%;height:auto;aspect-ratio:3/4;object-fit:cover;object-position:top;border-radius:8px;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35)">{% endif %}
                     </div>
                     <span class="shelf-name">{{ b.name }}</span>
-                    <span class="shelf-meta">{{ b.story }} · {{ b.created }}</span>
+                    <span class="shelf-meta">{{ b.story }}</span>
+                    <span class="shelf-meta">{{ b.created }} · <span title="Book code">#{{ b.code }}</span></span>
                     {% if b.status == "generating" %}<span class="badge badge-warn">Drawing now</span>
                     {% elif b.status == "failed" %}<span class="badge badge-error">Didn't draw</span>
+                    {% elif b.missing %}<span class="badge badge-warn">{{ b.missing }} page{{ "s" if b.missing != 1 }} to redraw</span>
                     {% elif b.pdf %}<span class="badge">PDF ready</span>{% endif %}
                 </a>
             </li>

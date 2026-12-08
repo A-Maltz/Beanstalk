@@ -14,6 +14,7 @@
         <div>
             <h1>{{ story.title }}, starring {{ about.name }}</h1>
             <p style="margin:0">A cover, a copyright page, 20 story pages and an About Me back cover.</p>
+            <p class="muted small" style="margin:0.2rem 0 0">Made {{ created }} · Book #{{ code }}</p>
         </div>
         <div class="book-actions">
             {% if has_pdf %}
@@ -27,7 +28,8 @@
 
     {% if msg == "refunded" %}<div class="alert alert-ok">{{ price | dollars }} is back on your balance.</div>{% endif %}
     {% if msg == "already" %}<div class="alert alert-warn">This book has already been refunded.</div>{% endif %}
-    {% if not has_pdf %}<div class="alert alert-warn">A page didn't draw. Find it below (marked in red), press Redraw, and the PDF will be rebuilt.</div>{% endif %}
+    {% if msg == "none" %}<div class="alert alert-warn">Tick at least one page to redraw.</div>{% endif %}
+    {% if not has_pdf %}<div class="alert alert-warn">{{ failed | length }} page{{ "s" if failed | length != 1 }} didn't draw. <a href="#redraw">Redraw them all at once</a> and the PDF will be rebuilt.</div>{% endif %}
 
     <div class="reader">
         <div class="sheet-wrap" id="stage">
@@ -122,6 +124,49 @@
         </section>
         {% endfor %}
     </div>
+
+    <div class="section-title" id="redraw"><h2>Redraw several pages</h2></div>
+    <form class="card" action="/book/{{ book_id }}/redo" method="post" id="redraw-form">
+        <p class="small" style="margin-top:0">Tick the pages to draw again; they're redrawn together and the PDF is rebuilt once. Pages without {{ about.name }} in them are the same in every book, so they can't be redrawn.</p>
+        <div class="book-actions" style="margin-bottom:0.8rem">
+            <button type="button" class="btn btn-ghost btn-small" data-pick="failed" {% if not failed %}disabled{% endif %}>Select the {{ failed | length }} that didn't draw</button>
+            <button type="button" class="btn btn-ghost btn-small" data-pick="flagged">Select the flagged ones</button>
+            <button type="button" class="btn btn-ghost btn-small" data-pick="all">Select all</button>
+            <button type="button" class="btn btn-ghost btn-small" data-pick="none">Clear</button>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:0.5rem">
+            {% for p in pages if p.hero %}
+            <label style="display:block;cursor:pointer;border:2px solid {% if p.error and not p.image %}var(--red){% elif p.warnings %}#e0a800{% else %}transparent{% endif %};border-radius:8px;padding:3px;text-align:center">
+                {% if p.thumb %}<img src="{{ p.thumb }}" alt="" loading="lazy" style="width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:5px;display:block">{% else %}<span style="display:flex;align-items:center;justify-content:center;aspect-ratio:4/3;background:#f3e6e6;border-radius:5px">!</span>{% endif %}
+                <span class="small"><input type="checkbox" name="page" value="{{ p.number }}" data-failed="{{ 1 if (p.error and not p.image) else 0 }}" data-flagged="{{ 1 if p.warnings else 0 }}"> Page {{ p.number }}</span>
+            </label>
+            {% endfor %}
+        </div>
+        <div class="book-actions" style="margin-top:0.8rem">
+            <button class="btn btn-primary" type="submit" id="redraw-go" disabled>Redraw selected pages</button>
+            <span class="muted small">Redraws come out of this book's drawing budget; no extra charge.</span>
+        </div>
+    </form>
+    <script>
+    (function () {
+        const form = document.getElementById("redraw-form");
+        const boxes = [...form.querySelectorAll('input[name="page"]')];
+        const go = document.getElementById("redraw-go");
+        const sync = () => {
+            const n = boxes.filter(b => b.checked).length;
+            go.disabled = n === 0;
+            go.textContent = n ? `Redraw ${n} page${n === 1 ? "" : "s"}` : "Redraw selected pages";
+        };
+        form.addEventListener("change", sync);
+        form.querySelectorAll("[data-pick]").forEach(btn => btn.addEventListener("click", () => {
+            const pick = btn.dataset.pick;
+            boxes.forEach(b => { b.checked = pick === "all" || (pick !== "none" && b.dataset[pick] === "1"); });
+            sync();
+        }));
+        if (location.hash === "#redraw") boxes.forEach(b => { if (b.dataset.failed === "1") b.checked = true; });
+        sync();
+    })();
+    </script>
 
     <div class="section-title"><h2>This book</h2></div>
     <div class="card book-actions">

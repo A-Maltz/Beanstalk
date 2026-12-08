@@ -326,14 +326,29 @@ async def build(book_id: str) -> None:
     db.record("book_ready", user_id=user_id, book_id=book_id, detail=f"{seconds:.0f}s")
 
 
-async def redraw(book_id: str, number: int, instruction: str | None = None) -> None:
-    """Redraw (or edit) one page of a finished book, then rebind the PDF."""
+async def redraw(book_id: str, numbers: int | list[int], instruction: str | None = None) -> None:
+    """Redraw (or edit) one or more pages of a finished book, all at once,
+    then rebind the PDF. Spending comes out of the book's same $0.90."""
+    numbers = [numbers] if isinstance(numbers, int) else sorted(set(numbers))
     budget = await _db(Budget.for_redraw, book_id)
     imagegen.SPEND_GATE.set(budget.allow)
     with db.session() as s:
         job = Job(s.get(db.Book, book_id), budget)
-    await draw_page(job, number, instruction=instruction)
+    await asyncio.gather(*(draw_page(job, n, delay=i * STAGGER, instruction=instruction)
+                           for i, n in enumerate(numbers)))
     await bind(book_id)
+
+
+async def resume(book_id: str, numbers: list[int]) -> None:
+    """Finish a book a restart interrupted: draw the pages that weren't
+    saved, from what's left of its budget, then bind. Runs on the server,
+    so it doesn't matter whether the person still has the page open."""
+    log.info("book=%s resuming pages %s after a restart", book_id, numbers)
+    with db.session() as s:
+        user_id = s.get(db.Book, book_id).user_id
+    # Counted before drawing: if this crashes the server again, it counts.
+    db.record("book_resumed", user_id=user_id, book_id=book_id, detail=f"pages {numbers}")
+    await redraw(book_id, numbers)
 
 
 async def bind(book_id: str) -> None:
@@ -371,24 +386,39 @@ def _fail(book_id: str, message: str) -> None:
         s.commit()
 
 
-def recover() -> None:
-    """A restart kills any book mid-build. Mark what didn't finish so the
-    person can redraw it, instead of a progress bar that never ends."""
+MAX_RESUMES = 2
+
+
+def recover() -> dict[str, list[int]]:
+    """A restart kills any book mid-build. Returns {book_id: pages} to draw
+    again on the server (see resume). A book with no hero yet is failed and
+    refunded; one that has already been resumed MAX_RESUMES times (so it may
+    be what keeps crashing the server) is left for the person to redraw."""
     message = "The server restarted while this was being drawn. Press Redraw to try again."
+    to_resume: dict[str, list[int]] = {}
     with db.session() as s:
         stuck = s.scalars(select(db.Book).where(db.Book.status == "generating")).all()
         for row in stuck:
+            unfinished = [p for p in row.pages if p.status != "done"]
+            resumes = s.scalar(select(func.count()).select_from(db.Event).where(
+                db.Event.book_id == row.id, db.Event.kind == "book_resumed")) or 0
             if not row.reference_data:
                 row.status, row.error, row.reference_status, row.stage = "failed", message, "error", "done"
+            elif resumes < MAX_RESUMES:  # With no pages left, it only needs binding.
+                row.stage, row.pdf = "pages", None
+                to_resume[row.id] = sorted(p.number for p in unfinished)
+                for page in unfinished:
+                    page.status, page.error = "pending", ""
+                continue
             else:
                 row.status, row.stage = "ready", "done"
-            for page in row.pages:
-                if page.status != "done":
-                    page.status = "done" if page.data else "error"
-                    page.error = "" if page.data else message
+            for page in unfinished:
+                page.status = "done" if page.data else "error"
+                page.error = "" if page.data else message
         s.commit()
     for row in stuck:
         if row.status == "failed":
             wallet.refund_book(row.user_id, row.id, "interrupted by a server restart")
     if stuck:
-        log.warning("Recovered %d books interrupted by a restart", len(stuck))
+        log.warning("Recovered %d books interrupted by a restart; resuming %d", len(stuck), len(to_resume))
+    return to_resume

@@ -208,6 +208,15 @@ def _generate(model: str, contents: list, config: types.GenerateContentConfig):
 # ---------- Drawing ----------
 
 
+def _as_part(image: Image.Image) -> types.Part:
+    """A reference image as JPEG. The SDK would send a PIL image as PNG,
+    several times the bytes: with 20 pages in flight on Render's 512 MB
+    instance that ran it out of memory (Dec 8, two books killed mid-build)."""
+    out = BytesIO()
+    image.save(out, "JPEG", quality=92)
+    return types.Part.from_bytes(data=out.getvalue(), mime_type="image/jpeg")
+
+
 def _call_model(prompt: str, *images: Image.Image, aspect: str) -> bytes:
     """One prompt + reference images in, one image's bytes out."""
     if FAKE_IMAGES:
@@ -218,7 +227,7 @@ def _call_model(prompt: str, *images: Image.Image, aspect: str) -> bytes:
         return _placeholder(prompt, aspect, images[0] if images else None)
     response = _generate(
         MODEL,
-        [prompt, *images],
+        [prompt, *(_as_part(i) for i in images)],
         types.GenerateContentConfig(
             response_modalities=["IMAGE"],
             image_config=types.ImageConfig(aspect_ratio=aspect),
@@ -283,7 +292,7 @@ def _trim_bars(image: Image.Image) -> Image.Image:
     return image.crop((left, top, right, bottom))
 
 
-def _fit(image: Image.Image, aspect: str) -> Image.Image:
+def _fit(image: Image.Image, aspect: str, flat: bool = False) -> Image.Image:
     """Make the picture exactly the slot's shape: crop a little overflow, or
     center it whole over a blurred copy of itself if it's far off."""
     aw, ah = (int(n) for n in aspect.split(":"))
@@ -297,8 +306,14 @@ def _fit(image: Image.Image, aspect: str) -> Image.Image:
         return image.crop((0, (h - new_h) // 2, w, (h - new_h) // 2 + new_h))
     out_w = max(w, round(h * target))
     size = (out_w, round(out_w / target))
-    backdrop = ImageOps.fit(image, size).filter(ImageFilter.GaussianBlur(40))
-    backdrop = ImageEnhance.Brightness(backdrop).enhance(0.85)
+    if flat:
+        # A character sheet on plain gray: pad with that gray. A blurred
+        # copy left smeared strips down the sides of the cover portrait.
+        edge = ImageStat.Stat(image.crop((0, 0, max(2, w // 30), h))).median
+        backdrop = Image.new("RGB", size, tuple(int(c) for c in edge))
+    else:
+        backdrop = ImageOps.fit(image, size).filter(ImageFilter.GaussianBlur(40))
+        backdrop = ImageEnhance.Brightness(backdrop).enhance(0.85)
     image = ImageOps.contain(image, size)
     backdrop.paste(image, ((size[0] - image.width) // 2, (size[1] - image.height) // 2))
     return backdrop
@@ -309,7 +324,7 @@ def _off_shape(image: Image.Image, aspect: str) -> float:
     return abs((image.width / image.height) / (aw / ah) - 1)
 
 
-def _draw(prompt: str, *images: Image.Image, aspect: str) -> bytes:
+def _draw(prompt: str, *images: Image.Image, aspect: str, flat: bool = False) -> bytes:
     """Generate one picture and return it as a PNG of exactly `aspect`. A
     picture with padding bars, or the wrong shape (which _fit would have to
     pad with a blurred copy), is drawn once more and the better one kept."""
@@ -327,7 +342,7 @@ def _draw(prompt: str, *images: Image.Image, aspect: str) -> bytes:
             log.warning("picture has bars or the wrong shape, but the book's budget is spent; keeping it")
             break
     out = BytesIO()
-    _fit(best, aspect).save(out, "PNG")
+    _fit(best, aspect, flat).save(out, "PNG")
     return out.getvalue()
 
 
@@ -400,7 +415,7 @@ def make_hero(photo_bytes: bytes, story: Story, may_redraw=lambda: True) -> byte
     )
     best = None
     for _ in range(2):
-        data = _draw(prompt, load_image(photo_bytes), aspect="3:4")
+        data = _draw(prompt, load_image(photo_bytes), aspect="3:4", flat=True)
         busy = edge_busyness(data)
         if best is None or busy < best[1]:
             best = (data, busy)
@@ -429,7 +444,8 @@ def edge_busyness(image_bytes: bytes) -> float:
 LOOK_PROMPT = (
     'Describe the child in this picture for an illustrator, in JSON: "hair_color", "hair_style" '
     '(length, texture, parting), "skin_tone", "eye_color", "apparent_age" (years), "face" (shape and any '
-    "distinctive features such as freckles, glasses, eyebrows). Short phrases."
+    "distinctive features such as freckles, glasses, eyebrows). Short phrases. Also "
+    '"face_box": the box around the child\'s face, hair included, as [ymin, xmin, ymax, xmax] on a 0-1000 scale.'
 )
 LOOK_FIELDS = ("hair_color", "hair_style", "skin_tone", "eye_color", "apparent_age", "face")
 
@@ -440,13 +456,20 @@ def describe_child(image_bytes: bytes) -> dict:
     image 2": tested Nov 16, the plain prompt left the stand-in's hair and face."""
     if FAKE_IMAGES:
         return {"hair_color": "dark brown", "hair_style": "short and wavy", "skin_tone": "light",
-                "eye_color": "brown", "apparent_age": "6", "face": "round face"}
-    response = _generate(DETECT_MODEL, [LOOK_PROMPT, load_image(image_bytes)],
+                "eye_color": "brown", "apparent_age": "6", "face": "round face",
+                "face_box": [40, 380, 200, 620]}
+    response = _generate(DETECT_MODEL, [LOOK_PROMPT, _as_part(load_image(image_bytes))],
                          types.GenerateContentConfig(response_mime_type="application/json", temperature=0))
     raw = json.loads(response.text or "{}")
     if isinstance(raw, list):
         raw = next((item for item in raw if isinstance(item, dict)), {})
-    return {k: str(raw.get(k, "")).strip() for k in LOOK_FIELDS if raw.get(k)}
+    looks = {k: str(raw.get(k, "")).strip() for k in LOOK_FIELDS if raw.get(k)}
+    box = raw.get("face_box")
+    if isinstance(box, dict):
+        box = box.get("box_2d")
+    if isinstance(box, list) and len(box) == 4:
+        looks["face_box"] = box
+    return looks
 
 
 def looks_text(looks: dict) -> str:
@@ -460,6 +483,34 @@ def looks_text(looks: dict) -> str:
         looks.get("face", ""),
     ]
     return "; ".join(p for p in parts if p)
+
+
+OTHERS_KEEP_FACES = (
+    "Only the hero changes. Every other person (mother, giant, old man, grandmother, anyone) keeps "
+    "exactly their own face, hair, age and look from image 1; none of them may take on the new "
+    "child's features."
+)
+
+
+def hero_face(hero: bytes, looks: dict | None) -> Image.Image | None:
+    """The hero sheet's face, cropped and enlarged. On the full-body sheet
+    the face is ~100 px, too little to copy a likeness from (Dec 8: pages
+    looked like a generic child). The box comes from describe_child; older
+    books have none."""
+    box = (looks or {}).get("face_box")
+    try:
+        y0, x0, y1, x1 = (min(max(float(v) / 1000, 0.0), 1.0) for v in box)
+    except (TypeError, ValueError):
+        return None
+    if y1 - y0 < 0.03 or x1 - x0 < 0.03:
+        return None
+    image = load_image(hero)
+    w, h = image.size
+    pad_y, pad_x = (y1 - y0) * 0.35, (x1 - x0) * 0.35  # Room for hair, ears and chin.
+    crop = image.crop((int(max(x0 - pad_x, 0) * w), int(max(y0 - pad_y, 0) * h),
+                       int(min(x1 + pad_x, 1) * w), int(min(y1 + pad_y, 1) * h)))
+    scale = 768 / max(crop.size)
+    return crop.resize((round(crop.width * scale), round(crop.height * scale)), Image.LANCZOS)
 
 
 def place_hero(scene: bytes, hero: bytes, photo: bytes, story: Story, page: StoryPage,
@@ -476,12 +527,16 @@ def place_hero(scene: bytes, hero: bytes, photo: bytes, story: Story, page: Stor
     if problems:
         fix = "The last attempt had these problems; avoid them: " + "; ".join(problems) + "\n"
     must = f"The new child must have: {looks_text(looks)}. " if looks else ""
+    face = hero_face(hero, looks)
     prompt = (
         "Image 1 is a finished frame from a 3D animated picture book. The child in it, wearing "
         f"{story.costume}, is only a placeholder ({story.character('hero').description}). Replace that "
         "child with the child in image 2, the character sheet.\n"
         "From image 2 take only who the child is: face shape, eyes, nose, hair color and hairstyle, "
-        "skin tone. Draw them exactly as on the sheet, the same on every page. Do NOT copy image 2's "
+        "skin tone. Draw them exactly as on the sheet, the same on every page. "
+        + ("Image 3 is a close-up of the same child's face: match its features closely so the child "
+           "is easy to recognize. " if face is not None else "")
+        + "Do NOT copy image 2's "
         "pose, head angle, gaze or smile: image 2 is a reference portrait, not part of the scene.\n"
         f"{must}The placeholder's face, hair and features must not remain.\n"
         "From image 1 keep the acting exactly: the body pose, the turn of the head, where the eyes "
@@ -490,13 +545,15 @@ def place_hero(scene: bytes, hero: bytes, photo: bytes, story: Story, page: Stor
         "the camera.\n"
         "Draw the face in the same stylized 3D animated way as the other characters in image 1 "
         "(large expressive eyes, soft rounded features), not realistic.\n"
+        f"{OTHERS_KEEP_FACES}\n"
         "Change nothing else: every other character, the background, "
         "composition, camera, lighting and colors stay exactly as they are. "
         "The hero appears exactly once.\n"
         f"Art style: {STYLE}\n{fix}"
         f"{_fill(slot.aspect)}\n{NO_TEXT}"
     )
-    return _draw(prompt, load_image(scene), load_image(hero), aspect=slot.aspect)
+    images = [load_image(scene), load_image(hero)] + ([face] if face is not None else [])
+    return _draw(prompt, *images, aspect=slot.aspect)
 
 
 def edit_page(page_bytes: bytes, hero: bytes, photo: bytes, aspect: str, instruction: str) -> bytes:
@@ -505,11 +562,12 @@ def edit_page(page_bytes: bytes, hero: bytes, photo: bytes, aspect: str, instruc
         f"Edit the first image. Change only this: {instruction.rstrip('.')}.\n"
         "Keep everything else exactly as it is - composition, camera, "
         f"lighting, palette and background. Art style: {STYLE} The hero must "
-        "still match the character reference (second image) in hair and "
-        "clothes, and the real child in the photo (third image) in the face.\n"
+        "still match the character sheet (second image) in face, hair and clothes, drawn in the "
+        f"same stylized 3D way as the rest of the picture.\n{OTHERS_KEEP_FACES}\n"
         f"{_fill(aspect)}\n{NO_TEXT}"
     )
-    return _draw(prompt, load_image(page_bytes), load_image(hero), load_image(photo), aspect=aspect)
+    # The photo isn't sent: with it, faces turn photoreal (see place_hero).
+    return _draw(prompt, load_image(page_bytes), load_image(hero), aspect=aspect)
 
 
 # ---------- Checking ----------
@@ -570,9 +628,9 @@ def analyze(image_bytes: bytes, story: Story, page: StoryPage, hero_ref: bytes |
         "[] if none.\n"
         'Each box is {"box_2d": [ymin, xmin, ymax, xmax]} on a 0-1000 scale. Use [] when there are none.'
     )
-    contents = [prompt, load_image(image_bytes)]
+    contents = [prompt, _as_part(load_image(image_bytes))]
     if hero_ref and page.hero:
-        contents.append(load_image(hero_ref))
+        contents.append(_as_part(load_image(hero_ref)))
     response = _generate(DETECT_MODEL, contents,
                          types.GenerateContentConfig(response_mime_type="application/json"))
     raw = json.loads(response.text or "{}")
