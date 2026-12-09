@@ -527,9 +527,16 @@ def place_hero(scene: bytes, hero: bytes, photo: bytes, story: Story, page: Stor
     copied the photo's smile at the camera. The hero sheet is the likeness;
     the scene's stand-in is the acting (head turn, gaze, expression)."""
     slot = template.slot(page.number)
-    face = hero_face(hero, looks)
+    # A front close-up on a back-view page pulled the face round to the camera
+    # (Dec 8), so those pages get no close-up and an explicit rule instead.
+    face = None if page.face_hidden else hero_face(hero, looks)
     looks_line = f" ({looks_text(looks)})" if looks else ""
     close_up = " Image 3 is a close-up of their face." if face is not None else ""
+    turned_away = (
+        " In image 1 their face is turned away or hidden: keep it that way. Show only as much of them as "
+        "image 1 does, matching their hair from behind; never turn their face toward the camera."
+        if page.face_hidden else ""
+    )
     fix = f"\nThe last try had these problems; avoid them: {'; '.join(problems)}." if problems else ""
     # Short on purpose (Dec 8): at ~500 words, with rules repeated, the key
     # ones (who, what age, which way they look) got lost. Most important first.
@@ -540,7 +547,7 @@ def place_hero(scene: bytes, hero: bytes, photo: bytes, story: Story, page: Stor
         "1. Make them clearly recognizable as that person: same face, hair, skin tone and the same "
         "age as on the sheet. Do not make them younger or older.\n"
         f"2. Keep image 1's acting: same pose, head turn, gaze and expression ({page.hero}). They "
-        "look at what's happening in the scene, not at the camera. Don't copy the sheet's pose or smile.\n"
+        f"look at what's happening in the scene, not at the camera. Don't copy the sheet's pose or smile.{turned_away}\n"
         "3. Change nothing else. Every other character keeps their own face and look; the "
         "background, framing and light stay the same. Keep the costume.\n"
         "4. Draw the face in the same stylized 3D animated style as the rest of image 1, not "
