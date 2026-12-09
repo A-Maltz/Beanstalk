@@ -77,10 +77,7 @@ IDENTITY = (
 )
 # Dec 8: a 22-year-old came out as a boy with his stubble, jaw and brow gone,
 # and looked like no one; on the pages, somewhere in between.
-KEEP_AGE = (
-    "Keep the person's real age: do not make them younger or older. A grown-up stays a grown-up, "
-    "with their adult face, facial hair, jawline, brow and adult build; a child stays a child."
-)
+KEEP_AGE = "Keep the person's real age, exactly as in the photo: do not make them younger or older."
 PROPORTIONS = (
     "Use natural, true-to-life body proportions for their age, with a "
     "normal-sized head in proportion to the body."
@@ -530,36 +527,24 @@ def place_hero(scene: bytes, hero: bytes, photo: bytes, story: Story, page: Stor
     copied the photo's smile at the camera. The hero sheet is the likeness;
     the scene's stand-in is the acting (head turn, gaze, expression)."""
     slot = template.slot(page.number)
-    fix = ""
-    if problems:
-        fix = "The last attempt had these problems; avoid them: " + "; ".join(problems) + "\n"
-    must = f"The new child must have: {looks_text(looks)}. " if looks else ""
     face = hero_face(hero, looks)
+    looks_line = f" ({looks_text(looks)})" if looks else ""
+    close_up = " Image 3 is a close-up of their face." if face is not None else ""
+    fix = f"\nThe last try had these problems; avoid them: {'; '.join(problems)}." if problems else ""
+    # Short on purpose (Dec 8): at ~500 words, with rules repeated, the key
+    # ones (who, what age, which way they look) got lost. Most important first.
     prompt = (
-        "Image 1 is a finished frame from a 3D animated picture book. The child in it, wearing "
-        f"{story.costume}, is only a placeholder ({story.character('hero').description}). Replace that "
-        "child with the person in image 2, the character sheet.\n"
-        f"{KEEP_AGE} Draw the hero at the age, height and build shown on the sheet, even though the "
-        "placeholder is a child.\n"
-        "From image 2 take only who the child is: face shape, eyes, nose, hair color and hairstyle, "
-        "skin tone. Draw them exactly as on the sheet, the same on every page. "
-        + ("Image 3 is a close-up of the same child's face: match its features closely so the child "
-           "is easy to recognize. " if face is not None else "")
-        + "Do NOT copy image 2's "
-        "pose, head angle, gaze or smile: image 2 is a reference portrait, not part of the scene.\n"
-        f"{must}The placeholder's face, hair and features must not remain.\n"
-        "From image 1 keep the acting exactly: the body pose, the turn of the head, where the eyes "
-        f"look, and the facial expression ({page.hero}); keep the position, size in the frame and "
-        "the costume. The child looks at what they are doing or at the other characters, not at "
-        "the camera.\n"
-        "Draw the face in the same stylized 3D animated way as the other characters in image 1 "
-        "(large expressive eyes, soft rounded features), not realistic.\n"
-        f"{OTHERS_KEEP_FACES}\n"
-        "Change nothing else: every other character, the background, "
-        "composition, camera, lighting and colors stay exactly as they are. "
-        "The hero appears exactly once.\n"
-        f"Art style: {STYLE}\n{fix}"
-        f"{_fill(slot.aspect)}\n{NO_TEXT}"
+        "Edit image 1, a frame from a 3D animated picture book. Replace the placeholder child (wearing "
+        f"{story.costume.split(',')[0]}) with the person from the character sheet, image 2"
+        f"{looks_line}.{close_up}\n"
+        "1. Make them clearly recognizable as that person: same face, hair, skin tone and the same "
+        "age as on the sheet. Do not make them younger or older.\n"
+        f"2. Keep image 1's acting: same pose, head turn, gaze and expression ({page.hero}). They "
+        "look at what's happening in the scene, not at the camera. Don't copy the sheet's pose or smile.\n"
+        "3. Change nothing else. Every other character keeps their own face and look; the "
+        "background, framing and light stay the same. Keep the costume.\n"
+        "4. Draw the face in the same stylized 3D animated style as the rest of image 1, not "
+        f"realistic. No text anywhere.{fix}"
     )
     images = [load_image(scene), load_image(hero)] + ([face] if face is not None else [])
     return _draw(prompt, *images, aspect=slot.aspect)
